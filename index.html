@@ -18,7 +18,8 @@
   <section class="easel" aria-label="Painting">
     <div class="bar">
       <div class="views" role="group" aria-label="View">
-        <button data-view="photo" aria-pressed="true">Photo</button>
+        <button data-view="paint" aria-pressed="true">Watch it painted</button>
+        <button data-view="photo" aria-pressed="false">Photo</button>
         <button data-view="areas" aria-pressed="false">Areas</button>
         <button data-view="values" aria-pressed="false">Light and dark</button>
         <button data-view="mixed" aria-pressed="false">In your paints</button>
@@ -27,6 +28,13 @@
     </div>
     <div class="canvas" id="drop">
       <canvas id="view" tabindex="0" aria-label="Your painting. Click a spot to get its recipe."></canvas>
+      <canvas id="stage" role="img" aria-label="Your painting being painted stroke by stroke in colors your tubes can mix" hidden></canvas>
+    </div>
+    <div class="play" id="play" hidden>
+      <button class="open" id="playPause">Pause</button>
+      <button class="link" id="skip">Skip to the end</button>
+      <button class="link" id="video">Save video</button>
+      <p id="now"><i></i><span></span></p>
     </div>
     <div class="under">
       <label class="open">Open a photo<input id="file" type="file" accept="image/*"></label>

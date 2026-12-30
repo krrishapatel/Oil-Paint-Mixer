@@ -4,6 +4,7 @@ import { linearToHex, hexToLinear, linearToLab, deltaE, percent, toLinear, toGam
 import { WHITES, sample, readPaint } from './photo.js';
 import { describe, amountWords } from './fix.js';
 import { paintOrder, paintAmounts } from './plan.js';
+import { Player } from './player.js';
 
 const LINEAR = Float64Array.from({ length: 256 }, (_, i) => toLinear(i / 255));
 const $ = (id) => document.getElementById(id);
@@ -18,7 +19,7 @@ let tuned = store.get('tuned', {}), learned = {};
 const isPhoto = (o) => Array.isArray(o?.color) && o.color.length === 3 && o.color.every(Number.isFinite) && o.parts && Object.keys(o.parts).length > 0
   && Object.entries(o.parts).every(([id, n]) => n > 0 && TUBES.some((t) => t.id === id));
 let seen = [store.get('seen', [])].flat().filter(isPhoto);
-let view = 'photo', picture = null, areas = null, results = [], grays = [], hover = -1, pinned = -1, spot = null;
+let view = 'paint', picture = null, areas = null, results = [], grays = [], hover = -1, pinned = -1, spot = null;
 const tube = (t) => ({ ...t, ...tuned[t.id], learned: learned[t.id] });
 const owned = () => TUBES.filter((t) => own.has(t.id)).map(tube);
 
@@ -43,7 +44,7 @@ const canvas = $('view'), ctx = canvas.getContext('2d');
 function draw() {
   if (!picture) return;
   const { width: W, height: H } = canvas;
-  if (view === 'photo' || !areas) ctx.drawImage(picture, 0, 0, W, H);
+  if (view === 'photo' || view === 'paint' || !areas) ctx.drawImage(picture, 0, 0, W, H);
   else if (view === 'values') {
     // Grays with the same lightness as each color, for planning an underpainting.
     ctx.drawImage(picture, 0, 0, W, H);
@@ -119,6 +120,7 @@ function renderPiles() {
     li.onpointerleave = (e) => { if (e.pointerType === 'mouse') { hover = pinned; draw(); } };
     // Tapping or clicking keeps the area highlighted.
     li.onclick = () => {
+      if (view === 'paint') setView('photo');
       pinned = pinned === i ? -1 : i; hover = pinned;
       document.querySelectorAll('#piles .pile').forEach((p, k) => p.classList.toggle('on', k === pinned));
       draw();
@@ -128,19 +130,21 @@ function renderPiles() {
   }));
 }
 
-let round = 0;
+let round = 0, under = [];
 async function remix() {
   $('advice').hidden = true;
   $('tubeCount').textContent = `${own.size} selected`;
   if (!areas) return;
   const me = ++round;
-  if (!own.size) { $('status').textContent = 'Pick at least one tube.'; $('piles').replaceChildren(); $('spot').hidden = true; $('plan').hidden = true; results = grays = []; draw(); return; }
+  if (!own.size) { $('status').textContent = 'Pick at least one tube.'; $('piles').replaceChildren(); $('spot').hidden = true; $('plan').hidden = true; results = grays = []; draw(); player.stop(); showView(); return; }
   $('status').textContent = 'Mixing…';
   const colors = areas.areas.map((a) => a.color);
-  const [out, dull] = await Promise.all([ask('match', colors), ask('match', colors.map(gray), [], grayTubes()), spot && remixSpot()]);
+  // The painting sticks to your own tubes, even for its gray first layer.
+  const mine = grayTubes().every((t) => own.has(t.id)), grayed = colors.map(gray);
+  const [out, dull, first] = await Promise.all([ask('match', colors), ask('match', grayed, [], grayTubes()), mine ? null : ask('match', grayed), spot && remixSpot()]);
   if (me !== round) return;
-  if (!out || !dull) { $('status').textContent = 'Something went wrong while mixing. Reload the page.'; return; }
-  results = out; grays = dull; $('status').textContent = 'Dark to light'; renderPiles(); renderPlan(); draw();
+  if (!out || !dull || (!mine && !first)) { $('status').textContent = 'Something went wrong while mixing. Reload the page.'; return; }
+  results = out; grays = dull; under = first || dull; $('status').textContent = 'Dark to light'; renderPiles(); renderPlan(); draw(); showView(); if (view === 'paint') startPainting();
 }
 
 async function remixSpot() {
@@ -168,7 +172,7 @@ async function open(blob) {
   base.fillStyle = '#fff'; base.fillRect(0, 0, next.width, next.height); base.drawImage(next, 0, 0);
   const s = Math.min(1, 1400 / Math.max(picture.width, picture.height));
   canvas.width = Math.round(picture.width * s); canvas.height = Math.round(picture.height * s);
-  spot = null; hover = -1; $('spot').hidden = true; areas = null; results = grays = []; mixed.clear(); draw();
+  spot = null; hover = -1; $('spot').hidden = true; areas = null; results = grays = []; mixed.clear(); photos++; player.stop(); draw(); showView();
   await new Promise((r) => setTimeout(r)); split(); draw(); await remix();
 }
 const example = async (name) => {
@@ -187,19 +191,86 @@ canvas.onclick = (e) => {
   spot = { x, y, color: sum.map((v) => v / n) }; draw(); remixSpot();
 };
 
-document.querySelectorAll('[data-view]').forEach((b) => { b.onclick = () => {
-  view = b.dataset.view; document.querySelectorAll('[data-view]').forEach((o) => o.setAttribute('aria-pressed', o === b));
+// The painting being painted.
+const calm = matchMedia('(prefers-reduced-motion: reduce)'), canSave = !!Player.videoType() && !!HTMLCanvasElement.prototype.captureStream;
+const TONES = ['darks', 'middle tones', 'lights'];
+let painted = '', photos = 0, spoke = 0, state = 'waiting', resume = false;
+const player = new Player($('stage'), (news) => {
+  const [chip, text] = $('now').children;
+  if (news.state || news.ready) {
+    if (news.state) { state = news.state; spoke = 0; }
+    if (state === 'waiting' || state === 'done' || state === 'failed') chip.style.visibility = 'hidden';
+    if (state === 'waiting') text.textContent = 'Painting…';
+    if (state === 'done' && news.state) text.textContent = `Finished with ${news.tubes} ${news.tubes === 1 ? 'tube' : 'tubes'} of paint.`;
+    if (state === 'failed') text.textContent = 'The painting stopped working. Reload the page.';
+    if (state !== 'playing') markPiles([]);
+    controls(); return;
+  }
+  // Change the words slowly enough to read.
+  if (performance.now() - spoke < 1100) return;
+  spoke = performance.now();
+  const { name, tone, from: [a, b], half, color } = news;
+  chip.style.cssText = `background:${linearToHex(color)}`;
+  const recipe = (r) => (r.list.length === 1 ? `${r.list[0].tube.name}, straight from the tube` : r.list.map((x) => `${x.parts} ${x.tube.name}`).join(' + '));
+  const paint = news.gray ? 'thin paint to plan the lights and darks' : b == null ? `pile ${a + 1}, ${recipe(results[a])}` : half ? `equal parts of piles ${a + 1} and ${b + 1}` : `3 parts pile ${a + 1} + 1 part pile ${b + 1}`;
+  text.textContent = `${name}, ${TONES[tone]}: ${paint}`;
+  markPiles(news.gray ? [] : [a, b]);
+});
+const markPiles = (on) => [...$('piles').children].forEach((li, i) => li.classList.toggle('now', on.includes(i)));
+function controls() {
+  const rec = !!player.recorder;
+  $('playPause').textContent = { playing: 'Pause', done: 'Play again' }[state] || 'Play';
+  $('playPause').disabled = rec || state === 'waiting' || state === 'failed';
+  $('skip').hidden = rec || (state !== 'playing' && state !== 'paused');
+  $('video').hidden = !canSave || state === 'failed' || !player.ready;
+  $('video').textContent = rec ? 'Recording, keep this tab open. Cancel' : 'Save video';
+}
+function startPainting() {
+  if (!results.length) return;
+  // Only start over when the picture or its paint changed.
+  const key = JSON.stringify([photos, results.map((r) => r.list), under.map((r) => r.list)]);
+  if (key === painted && player.paint) { if (resume && state === 'paused') player.toggle(); resume = false; return; }
+  painted = key; resume = false; $('now').children[0].style.visibility = 'hidden'; $('now').children[1].textContent = 'Painting…';
+  const s = Math.min(1, (innerWidth < 700 ? 600 : 800) / Math.max(picture.width, picture.height)), even = (v) => Math.max(8, 2 * Math.round((v * s) / 2)), w = even(picture.width), h = even(picture.height); // video needs even sizes
+  const small = new OffscreenCanvas(w, h).getContext('2d'); small.imageSmoothingQuality = 'high'; small.drawImage(picture, 0, 0, w, h);
+  const d = small.getImageData(0, 0, w, h).data, rgb = new Float32Array(w * h * 3);
+  for (let i = 0; i < w * h; i++) for (let c = 0; c < 3; c++) rgb[i * 3 + c] = LINEAR[d[i * 4 + c]];
+  player.load({ rgb, w, h, piles: results.map((r) => r.list), grays: under.map((r) => r.list), white: tube(TUBES[0]) }, { play: !calm.matches, finish: calm.matches });
+}
+function showView() {
+  const painting = view === 'paint' && results.length > 0;
+  $('view').hidden = painting; $('stage').hidden = $('play').hidden = !painting;
+}
+function setView(next) {
+  if (view === 'paint' && next !== 'paint') resume = state === 'playing';
+  view = next; document.querySelectorAll('[data-view]').forEach((o) => o.setAttribute('aria-pressed', o.dataset.view === view));
   if (results.length) renderPiles();
   if (spot) remixSpot();
-  draw();
-}; });
+  draw(); showView();
+  if (view === 'paint') startPainting(); else player.pause();
+}
+document.querySelectorAll('[data-view]').forEach((b) => { b.onclick = () => setView(b.dataset.view); });
+$('playPause').onclick = () => player.toggle();
+$('skip').onclick = () => player.skip();
+$('video').onclick = async () => {
+  if (player.recorder) { player.pause(); return; }
+  let blob = null;
+  try { const film = player.record(); controls(); blob = await film; } catch { $('now').children[1].textContent = 'This browser couldn’t record the video.'; }
+  controls();
+  if (!blob) return;
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `painting.${blob.type.includes('mp4') ? 'mp4' : 'webm'}`; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+};
 document.querySelectorAll('[data-example]').forEach((b) => { b.onclick = () => example(b.dataset.example); });
 $('print').onclick = () => {
   if (!results.length) return;
-  const was = view, mark = spot; view = 'areas'; spot = null; renderPiles(); draw();
-  addEventListener('afterprint', () => { view = was; spot = mark; renderPiles(); draw(); }, { once: true });
   print();
 };
+addEventListener('beforeprint', () => {
+  if (!results.length) return;
+  const was = view, mark = spot; view = 'areas'; spot = null; player.pause(); renderPiles(); draw(); showView();
+  addEventListener('afterprint', () => { view = was; spot = mark; renderPiles(); draw(); showView(); }, { once: true });
+});
 $('count').oninput = () => { $('countOut').textContent = $('count').value; };
 $('count').onchange = () => { if (picture) { split(); draw(); remix(); } };
 $('file').onchange = (e) => { if (e.target.files[0]) open(e.target.files[0]); e.target.value = ''; };
