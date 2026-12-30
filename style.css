@@ -97,6 +97,10 @@ dialog .head { justify-content: space-between; } dialog p { margin: 8px 0 12px; 
 #fixAdded { border: 0; }
 .fixit { font-size: 14px; padding: 2px 0; margin-left: 14px; }
 
+/* Inside another page, that page already shows the title. */
+.framed header { display: none; }
+.framed main { padding-top: 20px; }
+
 @media (max-width: 860px) {
   .plan { grid-template-columns: minmax(0, 1fr); }
   header { padding: 20px 16px 14px; }

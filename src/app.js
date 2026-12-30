@@ -456,4 +456,7 @@ const snap = (name, parts) => openFix(`${sel.selectedOptions[0].textContent}, ${
 $('snapMass').onclick = () => snap('straight', { [sel.value]: 1 });
 $('snapTint').onclick = () => snap('with white', { [sel.value]: 1, white: 4 });
 
+// A link can open on one view, like #areas.
+if (document.querySelector(`[data-view="${CSS.escape(location.hash.slice(1))}"]`)) setView(location.hash.slice(1));
+if (window !== top) document.body.classList.add('framed');
 renderTubes(); showTune(); await relearn(); example('girl-with-a-pearl-earring');
