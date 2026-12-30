@@ -1,5 +1,5 @@
 // A canvas that behaves like wet paint: each stroke lets the layer below show through, by Kubelka-Munk theory.
-import { TO_RGB } from './color.js';
+import { TO_RGB, linearToOklab } from './color.js';
 import { optics, mix } from './mix.js';
 
 const LEVELS = 24, STEPS = 40, MOST = 2; // paint thickness levels, colors underneath, thickest dab
@@ -45,6 +45,23 @@ export function over(paint, thickness, under) {
   });
 }
 
+// The paint that lands closest to an Oklab color, from a dab over another color. `gray` compares lightness only.
+export function nearest(paints, thickness, under, want, gray) {
+  const l = level(thickness), row = STEPS + 2, at = [0, 0, 0], part = [0, 0, 0];
+  for (let c = 0; c < 3; c++) {
+    const g = Math.sqrt(Math.min(1, Math.max(0, under[c]))) * STEPS, i = g | 0;
+    at[c] = (c * LEVELS + l) * row + i; part[c] = g - i;
+  }
+  const [i, j, k] = at, [x, y, z] = part;
+  let paint = 0, near = Infinity;
+  for (let n = 0; n < paints.length; n++) {
+    const T = tableOf(paints[n]), got = linearToOklab([T[i] + (T[i + 1] - T[i]) * x, T[j] + (T[j + 1] - T[j]) * y, T[k] + (T[k + 1] - T[k]) * z]);
+    const a = got[0] - want[0], b = got[1] - want[1], d = got[2] - want[2], e = gray ? Math.abs(a) : Math.sqrt(a * a + b * b + d * d);
+    if (e < near) { near = e; paint = n; }
+  }
+  return { paint, near };
+}
+
 export class PaintCanvas {
   constructor(w, h) {
     this.w = w; this.h = h;
@@ -82,7 +99,9 @@ export class PaintCanvas {
       const sy = Math.max(y0, Math.floor(Math.min(ay, by) - r)), ey = Math.min(y1, Math.ceil(Math.max(ay, by) + r));
       for (let y = sy; y <= ey; y++) for (let x = sx; x <= ex; x++) {
         const along = ((x - ax) * dx + (y - ay) * dy) / (len * len), f = Math.min(1, Math.max(0, along));
-        const d = Math.hypot(x - ax - f * dx, y - ay - f * dy);
+        const ox = x - ax - f * dx, oy = y - ay - f * dy;
+        if (ox * ox + oy * oy > r * r + 1) continue;
+        const d = Math.hypot(ox, oy);
         if (d >= r) continue;
         const side = ((x - ax) * dy - (y - ay) * dx) / len / r, at = ((Math.max(-1, Math.min(1, side)) + 1) / 2) * hairs, k = at | 0;
         if (length > r && ((i === 0 && -along * len > r * ragged[k]) || (i >= last && (along - 1) * len > r * ragged[hairs - k]))) continue;

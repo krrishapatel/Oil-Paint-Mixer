@@ -1,17 +1,21 @@
 // Decides where every brushstroke goes: big brushes first, then smaller ones only where the picture still
 // looks wrong (Hertzmann 1998). Strokes follow the shapes, using the direction of the edges around them.
 import { linearToOklab } from './color.js';
-import { PaintCanvas, loadPaint, over } from './canvas.js';
+import { PaintCanvas, loadPaint, nearest } from './canvas.js';
 
 function blur(src, w, h, n, sigma) {
   if (sigma < 0.4) return src.slice();
   const r = Math.max(1, Math.round((Math.sqrt(4 * sigma * sigma + 1) - 1) / 2)), d = 2 * r + 1;
   let a = src.slice(), b = new Float32Array(src.length);
   const pass = (from, to, count, step, lines, jump) => {
+    const end = count - 1, by = step * n;
     for (let l = 0; l < lines; l++) for (let c = 0; c < n; c++) {
-      const at = (i) => (l * jump + Math.min(count - 1, Math.max(0, i)) * step) * n + c;
-      let sum = 0; for (let i = -r; i <= r; i++) sum += from[at(i)];
-      for (let i = 0; i < count; i++) { to[at(i)] = sum / d; sum += from[at(i + r + 1)] - from[at(i - r)]; }
+      const base = l * jump * n + c;
+      let sum = 0; for (let i = -r; i <= r; i++) sum += from[base + (i < 0 ? 0 : i > end ? end : i) * by];
+      for (let i = 0; i < count; i++) {
+        to[base + i * by] = sum / d;
+        sum += from[base + (i + r + 1 > end ? end : i + r + 1) * by] - from[base + (i < r ? 0 : i - r) * by];
+      }
     }
   };
   for (let i = 0; i < 3; i++) { pass(a, b, w, 1, h, w); pass(b, a, h, w, w, 1); }
@@ -62,7 +66,7 @@ export function* planStrokes(rgb, w, h, palette, grays, seed = 5) {
   for (const layer of LAYERS) {
     const r = Math.max(1.6, size * layer.brush), paints = layer.gray ? grays : palette;
     const goal = toLab(blur(rgb, w, h, 3, r * 0.45)), now = toLab(blur(canvas.rgb, w, h, 3, r * 0.3)), way = flow(goal, w, h, Math.max(2.5, r * 1.1));
-    const gap = (a, i, b, j) => Math.hypot(a[i] - b[j], a[i + 1] - b[j + 1], a[i + 2] - b[j + 2]);
+    const gap = (a, i, b, j) => { const x = a[i] - b[j], y = a[i + 1] - b[j + 1], z = a[i + 2] - b[j + 2]; return Math.sqrt(x * x + y * y + z * z); };
     // One candidate per grid cell, at the spot that is most wrong.
     const step = Math.max(2, Math.round(r * (layer.gray ? 0.9 : 0.95))), starts = [];
     for (let y0 = 0; y0 < h; y0 += step) for (let x0 = 0; x0 < w; x0 += step) {
@@ -79,11 +83,7 @@ export function* planStrokes(rgb, w, h, palette, grays, seed = 5) {
       if (strokes.length >= layer.most) break;
       const want = [goal[at * 3], goal[at * 3 + 1], goal[at * 3 + 2]], under = [canvas.rgb[at * 3], canvas.rgb[at * 3 + 1], canvas.rgb[at * 3 + 2]];
       // Pick the paint that lands closest once it's on top of what's already there.
-      let paint = 0, near = Infinity;
-      paints.forEach((p, k) => {
-        const got = linearToOklab(over(p, layer.load * 0.9, under)), e = layer.gray ? Math.abs(got[0] - want[0]) : Math.hypot(got[0] - want[0], got[1] - want[1], got[2] - want[2]);
-        if (e < near) { near = e; paint = k; }
-      });
+      const { paint, near } = nearest(paints, layer.load * 0.9, under, want, layer.gray);
       // Leave it alone if no paint here would get closer.
       if (!layer.gray && near > gap(goal, at * 3, now, at * 3) - 0.008) continue;
       let x = at % w, y = (at / w) | 0, px = 0, py = 0;

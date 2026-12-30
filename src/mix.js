@@ -69,14 +69,24 @@ export function optics(tube, white) {
   return out;
 }
 
-export function mix(tubes, parts, white) {
-  const K = new Float64Array(N), S = new Float64Array(N);
-  tubes.forEach((tube, i) => {
-    if (!parts[i]) return;
-    const o = optics(tube, white);
-    for (let k = 0; k < N; k++) { K[k] += parts[i] * o.K[k]; S[k] += parts[i] * o.S[k]; }
-  });
-  return reflectanceToLinear(Array.from(K, (v, k) => toR(v / S[k]))).map((v) => Math.min(1, Math.max(0, v)));
+export const mix = (tubes, parts, white) => blend(tubes.map((tube, i) => (parts[i] ? optics(tube, white) : null)), parts);
+
+const sumK = new Float64Array(N), sumS = new Float64Array(N);
+// The same, for paints whose K and S are already looked up.
+function blend(paints, parts) {
+  sumK.fill(0); sumS.fill(0);
+  for (let i = 0; i < paints.length; i++) {
+    const p = parts[i];
+    if (!p) continue;
+    const { K, S } = paints[i];
+    for (let k = 0; k < N; k++) { sumK[k] += p * K[k]; sumS[k] += p * S[k]; }
+  }
+  let r = 0, g = 0, b = 0;
+  for (let k = 0; k < N; k++) {
+    const R = toR(sumK[k] / sumS[k]);
+    r += TO_RGB[0][k] * R; g += TO_RGB[1][k] * R; b += TO_RGB[2][k] * R;
+  }
+  return [Math.min(1, Math.max(0, r)), Math.min(1, Math.max(0, g)), Math.min(1, Math.max(0, b))];
 }
 
 const COLOR_PARTS = [1, 2, 3, 5, 8];
@@ -141,9 +151,9 @@ export function match(mixes, linear) {
       if (best.length > 60) best.pop();
     }
   }
-  const all = [white, ...colors];
+  const all = [white, ...colors], paints = all.map((tube) => optics(tube, white));
   const score = (parts) => {
-    const color = mix(all, parts, white), off = deltaE(target, linearToLab(color));
+    const color = blend(paints, parts), off = deltaE(target, linearToLab(color));
     const used = parts.filter(Boolean).length, total = parts.reduce((a, b) => a + b, 0);
     // When the color is out of reach, getting close matters more than keeping it simple.
     const simple = Math.min(1, 5 / off) ** 2;
