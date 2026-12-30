@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { TUBES, STARTER } from '../src/tubes.js';
 import { mix, buildMixes, match } from '../src/mix.js';
-import { hexToLinear, linearToLab, linearToHex, deltaE } from '../src/color.js';
+import { hexToLinear, linearToLab, linearToHex, toGamma, deltaE } from '../src/color.js';
 import { findAreas } from '../src/areas.js';
+import { sample, readPaint } from '../src/photo.js';
 
 const by = Object.fromEntries(TUBES.map((x) => [x.id, x])), white = by.white;
 const lab = (o) => linearToLab(mix(Object.keys(o).map((k) => by[k]), Object.values(o), white));
@@ -55,4 +56,25 @@ test('splits a picture into its colors and ignores specks', () => {
   assert.equal(r.map[10 * w + 10], r.map[10 * w + 5]);
   for (const a of r.areas) assert.ok(Math.abs(a.share - 1 / 3) < 0.01);
   assert.deepEqual(r.areas.map((a) => r.map[a.spot[1] * w + a.spot[0]]), [0, 1, 2]);
+});
+
+test('reads the same paint color under any light', () => {
+  const paint = [0.3, 0.12, 0.05], dab = [0.921, 0.905, 0.855];
+  for (const light of [[0.7, 0.7, 0.7], [0.8, 0.6, 0.35], [0.45, 0.6, 0.8]]) {
+    const shoot = (c) => ({ rgb: c.map((v, i) => 255 * toGamma(v * light[i])), spread: 0 });
+    readPaint(shoot(dab), shoot(paint)).color.forEach((v, i) => assert.ok(Math.abs(v - paint[i]) < 1e-6));
+  }
+});
+
+test('refuses photos it can’t measure', () => {
+  const paint = { rgb: [100, 80, 60], spread: 2 };
+  assert.match(readPaint({ rgb: [255, 255, 255], spread: 0 }, paint).problem, /too bright/);
+  assert.match(readPaint({ rgb: [40, 40, 40], spread: 0 }, paint).problem, /too dark/);
+  assert.match(readPaint({ rgb: [220, 220, 220], spread: 0 }, { ...paint, spread: 40 }).problem, /more than one color/);
+});
+
+test('ignores shiny highlights in a photo', () => {
+  const data = new Uint8ClampedArray(20 * 20 * 4);
+  for (let i = 0; i < 400; i++) data.set(i % 5 ? [120, 60, 30, 255] : [255, 255, 255, 255], i * 4);
+  assert.deepEqual(sample({ data, width: 20, height: 20 }, 10, 10, 8).rgb, [120, 60, 30]);
 });
