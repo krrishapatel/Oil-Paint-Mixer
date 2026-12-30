@@ -1,0 +1,9 @@
+{
+  "name": "oil-paint-mixer",
+  "version": "1.0.0",
+  "description": "Tells you which oil paints to mix for each area of a painting",
+  "type": "module",
+  "private": true,
+  "scripts": { "test": "node --test", "start": "python3 -m http.server 4173 --bind 127.0.0.1" },
+  "license": "MIT"
+}
