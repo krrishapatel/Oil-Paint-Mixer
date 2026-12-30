@@ -4,6 +4,6 @@
   "description": "Tells you which oil paints to mix for each area of a painting",
   "type": "module",
   "private": true,
-  "scripts": { "test": "node --test test/mix.test.js", "start": "python3 -m http.server 4173 --bind 127.0.0.1" },
+  "scripts": { "test": "node --test test/mix.test.js test/paint.test.js", "start": "python3 -m http.server 4173 --bind 127.0.0.1" },
   "license": "MIT"
 }
