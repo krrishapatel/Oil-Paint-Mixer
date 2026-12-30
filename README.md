@@ -4,6 +4,7 @@
 
 Give it a photo of a painting and the oil paints you own. It splits the painting into areas and tells you what to mix for each one, in parts.
 
+- **Watch it painted:** paints your picture stroke by stroke, from a thin gray start to the details, using only colors your tubes can mix. Shows the piles in use and saves a video.
 - **Areas:** choose up to 18 piles. Each gets a number on the painting and a recipe such as `2 Yellow Ochre + 1 Ultramarine Blue`.
 - **Any spot:** click the painting to get a recipe for the color there.
 - **In your paints:** previews the painting using only the colors your tubes can make.
@@ -39,9 +40,13 @@ The match percentage is 100 minus the CIEDE2000 color difference between the pai
 
 A photo of a pile gives its color relative to the white beside it. The app then finds the smallest change to each tube's strength and absorption that explains every pile it has seen.
 
+For the painting, big brushes go first and smaller ones only where the picture still looks off. Strokes follow the shapes, and thin paint lets the layer below show through, using the same theory.
+
 ## Results
 
 **Paintings.** Tested on 60 public domain oil paintings from the Cleveland Museum of Art, split into 10 piles each. With the 9 starter tubes, the middle pile is a 99% predicted match, and 88% of piles are above 95%.
+
+**Watch it painted.** On the same 60 paintings, the finished picture is typically a 96% match to the original, comparing small patches with the 9 starter tubes. A painting takes about 23,000 strokes.
 
 **Mixing.** Tested against five measured mixtures of Old Holland oils (Cutajar et al., University of Oslo), using each paint's measured color and the best-fitting ratio. The model came within a color difference of 1.7 on average, and averaging screen colors came within 2.3.
 
@@ -62,6 +67,7 @@ node test/simulate.js 20 90001 swatches
 
 - Kubelka and Munk (1931), light in paint layers
 - Jakob and Hanika (2019), smooth reflectance curves from colors
+- Hertzmann (1998), painting with brushstrokes of several sizes
 - Wyman, Sloan and Shirley (2013), color matching functions
 - Sharma, Wu and Dalal (2005), CIEDE2000
 - [Cutajar et al.](https://zenodo.org/records/13359559), measured oil paints, used for testing
