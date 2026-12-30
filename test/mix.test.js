@@ -6,6 +6,7 @@ import { hexToLinear, linearToLab, linearToHex, toGamma, deltaE } from '../src/c
 import { findAreas } from '../src/areas.js';
 import { advise, describe, learn } from '../src/fix.js';
 import { sample, readPaint } from '../src/photo.js';
+import { paintOrder, paintAmounts } from '../src/plan.js';
 
 const by = Object.fromEntries(TUBES.map((x) => [x.id, x])), white = by.white;
 const lab = (o) => linearToLab(mix(Object.keys(o).map((k) => by[k]), Object.values(o), white));
@@ -111,4 +112,14 @@ test('learns a tube that is stronger than expected', () => {
   const gap = (tube) => deltaE(linearToLab(mix([tube, white], [1, 5], white)), linearToLab(mix([strong, white], [1, 5], white)));
   assert.ok(gap(mine) < gap(by.ultramarine) / 3);
   assert.deepEqual(learn([], tubes, white), {});
+});
+
+test('plans the order and the amount of paint', () => {
+  const areas = [{ color: [0.01, 0.01, 0.01], share: 0.5 }, { color: [0.8, 0.8, 0.8], share: 0.5 }];
+  assert.deepEqual(paintOrder(areas).map((s) => s.name), ['Darks', 'Lights']);
+  const black = by['ivory-black'];
+  const { total, tubes } = paintAmounts(areas, [{ list: [{ tube: black, parts: 1 }] }, { list: [{ tube: white, parts: 3 }, { tube: black, parts: 1 }] }], 40, 50, 'medium');
+  assert.ok(Math.abs(total - 65) < 1e-9);
+  assert.ok(Math.abs(tubes.reduce((s, x) => s + x.ml, 0) - total) < 1e-9);
+  assert.equal(tubes[0].tube.id, 'ivory-black');
 });
