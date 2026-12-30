@@ -4,6 +4,7 @@ import { TUBES, STARTER } from '../src/tubes.js';
 import { mix, buildMixes, match } from '../src/mix.js';
 import { hexToLinear, linearToLab, linearToHex, toGamma, deltaE } from '../src/color.js';
 import { findAreas } from '../src/areas.js';
+import { advise, describe, learn } from '../src/fix.js';
 import { sample, readPaint } from '../src/photo.js';
 
 const by = Object.fromEntries(TUBES.map((x) => [x.id, x])), white = by.white;
@@ -77,4 +78,37 @@ test('ignores shiny highlights in a photo', () => {
   const data = new Uint8ClampedArray(20 * 20 * 4);
   for (let i = 0; i < 400; i++) data.set(i % 5 ? [120, 60, 30, 255] : [255, 255, 255, 255], i * 4);
   assert.deepEqual(sample({ data, width: 20, height: 20 }, 10, 10, 8).rgb, [120, 60, 30]);
+});
+
+test('the suggested fix moves a pile closer', () => {
+  const tubes = ['white', 'cad-yellow', 'ultramarine', 'burnt-sienna'].map((id) => by[id]);
+  const pile = [{ tube: by.white, parts: 4 }, { tube: by.ultramarine, parts: 2 }];
+  const seen = mix(pile.map((p) => p.tube), [4, 2], white), target = mix([...pile.map((p) => p.tube), by['burnt-sienna']], [4, 2, 1], white);
+  const { now, after, adds } = advise(pile, seen, target, tubes, white);
+  assert.ok(now > 5 && after < 2, `${now} to ${after}`);
+  assert.ok(adds.some((a) => a.tube.id === 'burnt-sienna'));
+  assert.match(describe(seen, target), /too (blue|strong|purple)/);
+});
+
+test('names what is wrong the way a person would', () => {
+  const say = (pile, want) => describe(hexToLinear(pile), hexToLinear(want));
+  assert.match(say('#ff8800', '#ffcc00'), /too orange/);
+  assert.match(say('#204080', '#d0b030'), /too blue/);
+  assert.match(say('#5e1624', '#1e1b19'), /too red/);
+  assert.match(say('#8a8a80', '#b0a060'), /too gray|too dark/);
+  assert.match(say('#c0b0a0', '#c0b0a0'), /match/);
+});
+
+test('leaves a matching pile alone', () => {
+  const pile = [{ tube: by.white, parts: 4 }, { tube: by.ochre, parts: 1 }], seen = mix(pile.map((p) => p.tube), [4, 1], white);
+  assert.deepEqual(advise(pile, seen, seen.map((v) => v * 1.01), TUBES, white).adds, []);
+});
+
+test('learns a tube that is stronger than expected', () => {
+  const tubes = TUBES, strong = { ...by.ultramarine, learned: [0.7, 0, 0, 0] };
+  const seen = [1, 3, 8].map((w) => ({ parts: { ultramarine: 1, white: w }, color: mix([strong, white], [1, w], white) }));
+  const { ultramarine } = learn(seen, tubes, white), mine = { ...by.ultramarine, learned: ultramarine };
+  const gap = (tube) => deltaE(linearToLab(mix([tube, white], [1, 5], white)), linearToLab(mix([strong, white], [1, 5], white)));
+  assert.ok(gap(mine) < gap(by.ultramarine) / 3);
+  assert.deepEqual(learn([], tubes, white), {});
 });

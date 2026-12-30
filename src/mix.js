@@ -4,11 +4,11 @@ import { BANDS, TO_RGB, reflectanceToLinear, hexToLinear, linearToOklab, linearT
 
 const N = BANDS.length;
 const t = BANDS.map((l) => (l - 550) / 150);
-const toKS = (R) => { R = Math.min(0.995, Math.max(0.003, R)); return (1 - R) ** 2 / (2 * R); };
-const toR = (ks) => 1 + ks - Math.sqrt(ks * ks + 2 * ks);
+export const toKS = (R) => { R = Math.min(0.995, Math.max(0.003, R)); return (1 - R) ** 2 / (2 * R); };
+export const toR = (ks) => 1 + ks - Math.sqrt(ks * ks + 2 * ks);
 
 // Small damped least-squares solver for three unknowns.
-function solve3(residual, x) {
+export function solve3(residual, x) {
   let r = residual(x), e = r.reduce((s, v) => s + v * v, 0), damp = 1e-3;
   for (let i = 0; i < 120 && e > 1e-12; i++) {
     const J = x.map((_, k) => { const y = x.slice(); y[k] += 1e-5; return residual(y).map((v, j) => (v - r[j]) / 1e-5); });
@@ -40,10 +40,16 @@ export function spectrum(linear) {
   return curve(solve3(err, start));
 }
 
+// What photos have taught us about a tube: how strong it is, then how its absorption leans across the spectrum.
+export const adjust = ({ K, S }, p) => (p ? {
+  K: K.map((v, k) => v * Math.exp(p[0] + p[1] + p[2] * t[k] + p[3] * t[k] * t[k])),
+  S: S.map((v) => v * Math.exp(p[0])),
+} : { K, S });
+
 const cache = new Map();
 // K and S for a tube, from its two swatches. White scatters 1 per part, and everything else is relative to it.
 export function optics(tube, white) {
-  const key = `${tube.mass}|${tube.tint}|${white.mass}`;
+  const key = `${tube.mass}|${tube.tint}|${white.mass}|${tube.learned || ''}`;
   if (cache.has(key)) return cache.get(key);
   const ks = spectrum(hexToLinear(tube.mass)).map(toKS);
   let S = t.map(() => 1);
@@ -58,7 +64,7 @@ export function optics(tube, white) {
     };
     S = scatter(solve3(err, [-1, 0, 0]));
   }
-  const out = { K: ks.map((v, k) => v * S[k]), S };
+  const out = adjust({ K: ks.map((v, k) => v * S[k]), S }, tube.learned);
   cache.set(key, out);
   return out;
 }
