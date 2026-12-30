@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { TUBES } from '../src/tubes.js';
-import { mix } from '../src/mix.js';
-import { hexToLinear, linearToLab, deltaE } from '../src/color.js';
+import { TUBES, STARTER } from '../src/tubes.js';
+import { mix, buildMixes, match } from '../src/mix.js';
+import { hexToLinear, linearToLab, linearToHex, deltaE } from '../src/color.js';
 
 const by = Object.fromEntries(TUBES.map((x) => [x.id, x])), white = by.white;
 const lab = (o) => linearToLab(mix(Object.keys(o).map((k) => by[k]), Object.values(o), white));
@@ -25,4 +25,23 @@ test('mixes behave like paint, not light', () => {
   const [, a2, b2] = lab({ 'ivory-black': 1, 'cad-yellow': 6 }); assert.ok(a2 < 4 && b2 > 8, `black and yellow make olive ${a2} ${b2}`);
   const [L3, a3, b3] = lab({ ultramarine: 1, 'burnt-sienna': 1 }); assert.ok(L3 < 35 && Math.hypot(a3, b3) < 18, `ultramarine and burnt sienna make a dark neutral ${L3} ${a3} ${b3}`);
   let last = 0; for (const w of [0, 1, 4, 16, 64]) { const [L] = lab({ cobalt: 1, white: w }); assert.ok(L > last); last = L; }
+});
+test('finds a hidden mix again', () => {
+  const tubes = STARTER.map((i) => by[i]), m = buildMixes(tubes, white);
+  for (const o of [{ white: 4, ochre: 2, 'cad-red': 1 }, { 'burnt-umber': 3, ultramarine: 2 }, { white: 9, ultramarine: 1, 'burnt-sienna': 1 }, { ochre: 7, 'ivory-black': 2, white: 5 }]) {
+    const got = match(m, mix(Object.keys(o).map((k) => by[k]), Object.values(o), white));
+    assert.ok(got.off < 2, `${JSON.stringify(o)} off ${got.off.toFixed(2)}: ${got.list.map((x) => x.parts + ' ' + x.tube.name)}`);
+  }
+});
+test('says when the tubes cannot reach a color', () => {
+  const got = match(buildMixes(['white', 'ochre', 'ivory-black'].map((i) => by[i]), white), hexToLinear('#1040e0'));
+  assert.ok(got.off > 20);
+});
+test('can try white as the missing tube', () => {
+  const tubes = ['white', 'ultramarine', 'ochre'].map((i) => by[i]), m = buildMixes(tubes, white, 'white');
+  assert.ok(m.recipe.length > 0 && m.recipe.every((r) => r[2] > 0));
+  assert.ok(match(m, hexToLinear('#a8b4d8')).off < match(buildMixes(tubes.slice(1), white), hexToLinear('#a8b4d8')).off);
+});
+test('gets as close as it can to colors out of reach', () => {
+  assert.ok(match(buildMixes(STARTER.map((i) => by[i]), white), hexToLinear('#f0f0ff')).off < 9.5);
 });

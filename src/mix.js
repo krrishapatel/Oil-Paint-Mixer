@@ -1,6 +1,6 @@
 // Paint mixing with Kubelka-Munk theory: every paint absorbs (K) and scatters (S) light, both add up
 // in proportion when paints mix, and K/S decides the color you see.
-import { BANDS, reflectanceToLinear, hexToLinear, linearToOklab } from './color.js';
+import { BANDS, TO_RGB, reflectanceToLinear, hexToLinear, linearToOklab, linearToLab, deltaE } from './color.js';
 
 const N = BANDS.length;
 const t = BANDS.map((l) => (l - 550) / 150);
@@ -71,4 +71,104 @@ export function mix(tubes, parts, white) {
     for (let k = 0; k < N; k++) { K[k] += parts[i] * o.K[k]; S[k] += parts[i] * o.S[k]; }
   });
   return reflectanceToLinear(Array.from(K, (v, k) => toR(v / S[k]))).map((v) => Math.min(1, Math.max(0, v)));
+}
+
+const COLOR_PARTS = [1, 2, 3, 5, 8];
+const WHITE_PARTS = [0, 1, 2, 4, 8, 16, 32];
+
+// Every simple mix of up to three colors plus white, with its predicted color.
+// `must` limits it to mixes that use one given tube.
+export function buildMixes(tubes, white, must = null) {
+  const colors = tubes.filter((x) => x.id !== 'white');
+  const hasWhite = tubes.some((x) => x.id === 'white');
+  const opt = colors.map((c) => optics(c, white)), w = optics({ mass: white.mass, tint: null }, white);
+  const lab = [], recipe = [];
+  const K = new Float64Array(N), S = new Float64Array(N);
+  const add = (ids, parts) => {
+    if (must && must !== 'white' && !ids.some((i) => colors[i].id === must)) return;
+    K.fill(0); S.fill(0);
+    ids.forEach((i, n) => { const o = opt[i], p = parts[n]; for (let k = 0; k < N; k++) { K[k] += p * o.K[k]; S[k] += p * o.S[k]; } });
+    for (const wp of hasWhite ? WHITE_PARTS : [0]) {
+      if (!wp && (!ids.length || must === 'white')) continue;
+      let r = 0, g = 0, b = 0;
+      for (let k = 0; k < N; k++) {
+        const q = (K[k] + wp * w.K[k]) / (S[k] + wp), R = 1 + q - Math.sqrt(q * q + 2 * q);
+        r += TO_RGB[0][k] * R; g += TO_RGB[1][k] * R; b += TO_RGB[2][k] * R;
+      }
+      lab.push(...linearToOklab([Math.max(0, r), Math.max(0, g), Math.max(0, b)]));
+      recipe.push([ids, parts, wp]);
+      if (!ids.length) break;
+    }
+  };
+  if (!must || must === 'white') add([], []);
+  const n = colors.length;
+  // Big collections start from a coarser list; match() fine-tunes the parts afterwards.
+  const three = n <= 10 ? COLOR_PARTS : n <= 16 ? [1, 2, 5] : [1, 3];
+  for (let a = 0; a < n; a++) {
+    add([a], [1]);
+    for (let b = a + 1; b < n; b++) {
+      for (const p of COLOR_PARTS) for (const q of COLOR_PARTS) {
+        if (p === q && p > 1) continue;
+        add([a, b], [p, q]);
+      }
+      for (let c = b + 1; c < n; c++) for (const p of three) for (const q of three) for (const r of three) {
+        if (p === q && q === r && p > 1) continue;
+        add([a, b, c], [p, q, r]);
+      }
+    }
+  }
+  return { colors, white, lab: new Float32Array(lab), recipe };
+}
+
+const gcd = (a, b) => (b ? gcd(b, a % b) : a);
+
+// Best recipe for a color. Every extra tube has to earn its place by getting visibly closer.
+export function match(mixes, linear) {
+  const [L, A, B] = linearToOklab(linear), target = linearToLab(linear), { lab, recipe, colors, white } = mixes;
+  const best = [];
+  for (let i = 0, j = 0; i < recipe.length; i++, j += 3) {
+    const d = (lab[j] - L) ** 2 + (lab[j + 1] - A) ** 2 + (lab[j + 2] - B) ** 2;
+    if (best.length < 60 || d < best[best.length - 1].d) {
+      let at = best.length;
+      while (at > 0 && best[at - 1].d > d) at--;
+      best.splice(at, 0, { i, d });
+      if (best.length > 60) best.pop();
+    }
+  }
+  const all = [white, ...colors];
+  const score = (parts) => {
+    const color = mix(all, parts, white), off = deltaE(target, linearToLab(color));
+    const used = parts.filter(Boolean).length, total = parts.reduce((a, b) => a + b, 0);
+    // When the color is out of reach, getting close matters more than keeping it simple.
+    const simple = Math.min(1, 5 / off) ** 2;
+    return { parts, color, off, cost: off + simple * (0.5 * used + 0.06 * total) };
+  };
+  let top = null;
+  const seen = new Set();
+  for (const { i } of best) {
+    const parts = all.map(() => 0);
+    parts[0] = recipe[i][2];
+    recipe[i][0].forEach((id, n) => { parts[id + 1] = recipe[i][1][n]; });
+    let now = score(parts);
+    for (let step = 0; step < 12; step++) {
+      let next = null;
+      now.parts.forEach((p, k) => {
+        if (!p) return;
+        for (const d of [-1, 1]) {
+          const q = now.parts.slice(); q[k] += d;
+          const id = q.join();
+          if (!q.some(Boolean) || seen.has(id)) continue;
+          seen.add(id);
+          const s = score(q);
+          if (s.cost < (next || now).cost) next = s;
+        }
+      });
+      if (!next) break;
+      now = next;
+    }
+    if (!top || now.cost < top.cost) top = now;
+  }
+  const g = top.parts.reduce(gcd);
+  const list = all.map((tube, k) => ({ tube, parts: top.parts[k] / g })).filter((x) => x.parts).sort((a, b) => b.parts - a.parts);
+  return { list, color: top.color, off: top.off };
 }
