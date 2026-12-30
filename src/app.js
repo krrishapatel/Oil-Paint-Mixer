@@ -1,0 +1,160 @@
+import { TUBES, STARTER } from './tubes.js';
+import { findAreas } from './areas.js';
+import { linearToHex } from './color.js';
+
+const $ = (id) => document.getElementById(id);
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem('paint:' + k)) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('paint:' + k, JSON.stringify(v)); } catch {} },
+};
+
+let own = new Set(store.get('own', STARTER));
+let tuned = store.get('tuned', {});
+let view = 'photo', picture = null, areas = null, results = [], hover = -1, pinned = -1;
+const tube = (t) => ({ ...t, ...tuned[t.id] });
+const owned = () => TUBES.filter((t) => own.has(t.id)).map(tube);
+
+// The search runs in a worker so the page never freezes.
+const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+const waiting = new Map();
+let jobs = 0;
+worker.onmessage = ({ data }) => { waiting.get(data.id)?.(data.out); waiting.delete(data.id); };
+worker.onerror = () => { $('status').textContent = 'The mixer stopped working. Reload the page.'; };
+const ask = (job, colors, spares) => new Promise((done) => {
+  const id = ++jobs; waiting.set(id, done); worker.postMessage({ id, job, tubes: owned(), colors, spares });
+});
+
+const canvas = $('view'), ctx = canvas.getContext('2d');
+
+function draw() {
+  if (!picture) return;
+  const { width: W, height: H } = canvas;
+  if (view === 'photo' || !areas) ctx.drawImage(picture, 0, 0, W, H);
+  else {
+    const px = new ImageData(areas.w, areas.h);
+    const colors = areas.areas.map((a, i) => (view === 'mixed' && results[i] ? results[i].color : a.color)).map((c) => {
+      const h = linearToHex(c); return [1, 3, 5].map((k) => parseInt(h.slice(k, k + 2), 16));
+    });
+    areas.map.forEach((a, i) => { px.data.set(colors[a], i * 4); px.data[i * 4 + 3] = 255; });
+    const small = new OffscreenCanvas(areas.w, areas.h); small.getContext('2d').putImageData(px, 0, 0);
+    ctx.imageSmoothingEnabled = true; ctx.drawImage(small, 0, 0, W, H);
+  }
+  if (hover >= 0 && areas) {
+    // Fade everything except the area you're pointing at.
+    const px = new ImageData(areas.w, areas.h);
+    areas.map.forEach((a, i) => { if (a !== hover) px.data.set([169, 169, 167, 215], i * 4); });
+    const small = new OffscreenCanvas(areas.w, areas.h); small.getContext('2d').putImageData(px, 0, 0);
+    ctx.drawImage(small, 0, 0, W, H);
+  }
+  if (view === 'areas' && areas) {
+    const size = Math.max(15, W / 34);
+    ctx.font = `600 ${size}px "Avenir Next", system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    areas.areas.forEach((a, i) => {
+      if (hover >= 0 && hover !== i) return;
+      const x = Math.min(W - size, Math.max(size, ((a.spot[0] + 0.5) * W) / areas.w)), y = Math.min(H - size, Math.max(size, ((a.spot[1] + 0.5) * H) / areas.h));
+      ctx.fillStyle = '#161616'; ctx.beginPath(); ctx.arc(x, y, size * 0.8, 0, 7); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.fillText(i + 1, x, y + 1);
+    });
+  }
+}
+
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+
+function quality(off) {
+  if (off < 2) return 'Very close match';
+  if (off < 5) return 'Close match';
+  if (off < 10) return 'Near, but you will see a difference';
+  return 'Your tubes can’t reach this color';
+}
+
+function row(tag, label, color, result, share) {
+  const li = el(tag, 'pile'), pair = el('div', 'pair'), text = el('div');
+  li.append(el('span', 'num', label), pair, text);
+  for (const c of [color, result.color]) { const i = el('i'); i.style.background = linearToHex(c); pair.append(i); }
+  text.append(el('div', 'recipe', result.list.length === 1 ? `${result.list[0].tube.name}, straight from the tube` : result.list.map((x) => `${x.parts} ${x.tube.name}`).join(' + ')));
+  const dabs = el('div', 'dabs'); text.append(dabs);
+  for (const x of result.list) { const i = el('i'); i.style.cssText = `flex:${x.parts};background:${x.tube.mass}`; dabs.append(i); }
+  const how = el('div', 'how'); text.append(how);
+  how.append(el('span', result.off >= 5 ? 'far' : '', quality(result.off)));
+  if (share != null) how.append(`, ${share < 0.01 ? 'under 1' : Math.round(share * 100)}% of the painting`);
+  return li;
+}
+
+function renderPiles() {
+  hover = pinned = -1;
+  $('piles').replaceChildren(...areas.areas.map((a, i) => {
+    const li = row('li', i + 1, a.color, results[i], a.share);
+    li.dataset.i = i;
+    li.onpointerenter = (e) => { if (e.pointerType === 'mouse') { hover = i; draw(); } };
+    li.onpointerleave = (e) => { if (e.pointerType === 'mouse') { hover = pinned; draw(); } };
+    // Tapping or clicking keeps the area highlighted.
+    li.onclick = () => {
+      pinned = pinned === i ? -1 : i; hover = pinned;
+      document.querySelectorAll('#piles .pile').forEach((p, k) => p.classList.toggle('on', k === pinned));
+      draw();
+      if (pinned >= 0 && canvas.getBoundingClientRect().bottom < 80) canvas.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    };
+    return li;
+  }));
+}
+
+let round = 0;
+async function remix() {
+  $('tubeCount').textContent = `${own.size} selected`;
+  if (!areas) return;
+  const me = ++round;
+  if (!own.size) { $('status').textContent = 'Pick at least one tube.'; $('piles').replaceChildren(); return; }
+  $('status').textContent = 'Mixing…';
+  const out = await ask('match', areas.areas.map((a) => a.color));
+  if (me !== round) return;
+  results = out; $('status').textContent = 'Dark to light'; renderPiles(); draw();
+}
+
+function split() {
+  const scale = Math.min(1, 300 / Math.max(canvas.width, canvas.height));
+  const w = Math.max(8, Math.round(canvas.width * scale)), h = Math.max(8, Math.round(canvas.height * scale));
+  const small = new OffscreenCanvas(w, h).getContext('2d'); small.imageSmoothingQuality = 'high';
+  small.drawImage(picture, 0, 0, w, h);
+  areas = findAreas(small.getImageData(0, 0, w, h).data, w, h, +$('count').value); results = [];
+}
+
+async function open(blob) {
+  $('status').textContent = 'Reading the painting…';
+  let next;
+  try { next = await createImageBitmap(blob); } catch { $('status').textContent = 'That file didn’t open as an image. Try a JPG, PNG or WebP.'; return; }
+  // See-through images get a white background, like canvas.
+  picture = new OffscreenCanvas(next.width, next.height);
+  const base = picture.getContext('2d');
+  base.fillStyle = '#fff'; base.fillRect(0, 0, next.width, next.height); base.drawImage(next, 0, 0);
+  const s = Math.min(1, 1400 / Math.max(picture.width, picture.height));
+  canvas.width = Math.round(picture.width * s); canvas.height = Math.round(picture.height * s);
+  hover = -1; areas = null; draw();
+  await new Promise((r) => setTimeout(r)); split(); draw(); await remix();
+}
+const example = async (name) => {
+  try { const r = await fetch(`examples/${name}.webp`); if (!r.ok) throw 0; await open(await r.blob()); } catch { $('status').textContent = 'Couldn’t load that example. Open a photo instead.'; }
+};
+
+document.querySelectorAll('[data-view]').forEach((b) => { b.onclick = () => {
+  view = b.dataset.view; document.querySelectorAll('[data-view]').forEach((o) => o.setAttribute('aria-pressed', o === b)); draw();
+}; });
+document.querySelectorAll('[data-example]').forEach((b) => { b.onclick = () => example(b.dataset.example); });
+$('count').oninput = () => { $('countOut').textContent = $('count').value; };
+$('count').onchange = () => { if (picture) { split(); draw(); remix(); } };
+$('file').onchange = (e) => { if (e.target.files[0]) open(e.target.files[0]); e.target.value = ''; };
+function renderTubes() {
+  const families = [...new Set(TUBES.map((t) => t.family))];
+  $('tubes').replaceChildren(...families.map((f) => {
+    const g = el('div', 'family');
+    for (const t of TUBES.filter((x) => x.family === f).map(tube)) {
+      const b = el('button', 'tube'), sw = el('span', 'sw'); b.append(sw, t.name);
+      for (const c of [t.mass, t.tint || t.mass]) { const i = el('i'); i.style.background = c; sw.append(i); }
+      b.setAttribute('aria-pressed', own.has(t.id));
+      b.onclick = () => { own.has(t.id) ? own.delete(t.id) : own.add(t.id); b.setAttribute('aria-pressed', own.has(t.id)); store.set('own', [...own]); remix(); };
+      g.append(b);
+    }
+    return g;
+  }));
+}
+
+renderTubes(); example('girl-with-a-pearl-earring');
