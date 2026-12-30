@@ -173,6 +173,12 @@ document.querySelectorAll('[data-view]').forEach((b) => { b.onclick = () => {
   view = b.dataset.view; document.querySelectorAll('[data-view]').forEach((o) => o.setAttribute('aria-pressed', o === b)); draw();
 }; });
 document.querySelectorAll('[data-example]').forEach((b) => { b.onclick = () => example(b.dataset.example); });
+$('print').onclick = () => {
+  if (!results.length) return;
+  const was = view, mark = spot; view = 'areas'; hover = -1; spot = null; draw();
+  addEventListener('afterprint', () => { view = was; spot = mark; hover = pinned; draw(); }, { once: true });
+  print();
+};
 $('count').oninput = () => { $('countOut').textContent = $('count').value; };
 $('count').onchange = () => { if (picture) { split(); draw(); remix(); } };
 $('file').onchange = (e) => { if (e.target.files[0]) open(e.target.files[0]); e.target.value = ''; };

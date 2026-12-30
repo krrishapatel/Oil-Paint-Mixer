@@ -75,3 +75,9 @@ input[type=color] { width: 46px; height: 32px; padding: 0; border: 1px solid var
   canvas { max-height: 60vh; }
   .views button { padding: 9px 11px; }
 }
+@media print {
+  body { background: #fff; } .bar, .under, .box, #spot, .note, #print, #status { display: none; }
+  .canvas { background: none; }
+  main, .work { display: block; } .easel { position: static; } canvas { max-height: 40vh; } .pile { break-inside: avoid; }
+  * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+}
