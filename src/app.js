@@ -1,6 +1,6 @@
 import { TUBES, STARTER } from './tubes.js';
 import { findAreas } from './areas.js';
-import { linearToHex } from './color.js';
+import { linearToHex, toLinear } from './color.js';
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -10,7 +10,7 @@ const store = {
 
 let own = new Set(store.get('own', STARTER));
 let tuned = store.get('tuned', {});
-let view = 'photo', picture = null, areas = null, results = [], hover = -1, pinned = -1;
+let view = 'photo', picture = null, areas = null, results = [], hover = -1, pinned = -1, spot = null;
 const tube = (t) => ({ ...t, ...tuned[t.id] });
 const owned = () => TUBES.filter((t) => own.has(t.id)).map(tube);
 
@@ -55,6 +55,10 @@ function draw() {
       ctx.fillStyle = '#161616'; ctx.beginPath(); ctx.arc(x, y, size * 0.8, 0, 7); ctx.fill();
       ctx.fillStyle = '#fff'; ctx.fillText(i + 1, x, y + 1);
     });
+  }
+  if (spot) {
+    ctx.lineWidth = 3; ctx.strokeStyle = '#fff'; ctx.beginPath(); ctx.arc(spot.x * W, spot.y * H, 11, 0, 7); ctx.stroke();
+    ctx.lineWidth = 1.5; ctx.strokeStyle = '#000'; ctx.beginPath(); ctx.arc(spot.x * W, spot.y * H, 13, 0, 7); ctx.stroke();
   }
 }
 
@@ -103,11 +107,17 @@ async function remix() {
   $('tubeCount').textContent = `${own.size} selected`;
   if (!areas) return;
   const me = ++round;
-  if (!own.size) { $('status').textContent = 'Pick at least one tube.'; $('piles').replaceChildren(); return; }
+  if (!own.size) { $('status').textContent = 'Pick at least one tube.'; $('piles').replaceChildren(); $('spot').hidden = true; return; }
   $('status').textContent = 'Mixing…';
-  const out = await ask('match', areas.areas.map((a) => a.color));
+  const [out] = await Promise.all([ask('match', areas.areas.map((a) => a.color)), spot && remixSpot()]);
   if (me !== round) return;
   results = out; $('status').textContent = 'Dark to light'; renderPiles(); draw();
+}
+
+async function remixSpot() {
+  const mine = spot, [r] = await ask('match', [mine.color]);
+  if (spot !== mine || !own.size) return;
+  $('spot').replaceChildren(row('div', '◎', mine.color, r)); $('spot').hidden = false;
 }
 
 function split() {
@@ -128,11 +138,23 @@ async function open(blob) {
   base.fillStyle = '#fff'; base.fillRect(0, 0, next.width, next.height); base.drawImage(next, 0, 0);
   const s = Math.min(1, 1400 / Math.max(picture.width, picture.height));
   canvas.width = Math.round(picture.width * s); canvas.height = Math.round(picture.height * s);
-  hover = -1; areas = null; draw();
+  spot = null; hover = -1; $('spot').hidden = true; areas = null; draw();
   await new Promise((r) => setTimeout(r)); split(); draw(); await remix();
 }
 const example = async (name) => {
   try { const r = await fetch(`examples/${name}.webp`); if (!r.ok) throw 0; await open(await r.blob()); } catch { $('status').textContent = 'Couldn’t load that example. Open a photo instead.'; }
+};
+
+canvas.onclick = (e) => {
+  if (!picture || !own.size) return;
+  const b = canvas.getBoundingClientRect(), x = (e.clientX - b.left) / b.width, y = (e.clientY - b.top) / b.height;
+  // Average a small patch, because one pixel is mostly canvas texture and glare.
+  const r = Math.max(2, Math.round(canvas.width / 150)), tmp = new OffscreenCanvas(canvas.width, canvas.height).getContext('2d');
+  tmp.drawImage(picture, 0, 0, canvas.width, canvas.height);
+  const d = tmp.getImageData(Math.round(x * canvas.width) - r, Math.round(y * canvas.height) - r, 2 * r + 1, 2 * r + 1).data, sum = [0, 0, 0]; let n = 0;
+  for (let i = 0; i < d.length; i += 4) if (d[i + 3]) { for (let k = 0; k < 3; k++) sum[k] += toLinear(d[i + k] / 255); n++; }
+  if (!n) return;
+  spot = { x, y, color: sum.map((v) => v / n) }; draw(); remixSpot();
 };
 
 document.querySelectorAll('[data-view]').forEach((b) => { b.onclick = () => {

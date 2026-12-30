@@ -25,7 +25,7 @@
       <label class="count">Piles <input id="count" type="range" min="4" max="18" value="10"><output id="countOut">10</output></label>
     </div>
     <div class="canvas" id="drop">
-      <canvas id="view" aria-label="Your painting"></canvas>
+      <canvas id="view" tabindex="0" aria-label="Your painting. Click a spot to get its recipe."></canvas>
     </div>
     <div class="under">
       <label class="open">Open a photo<input id="file" type="file" accept="image/*"></label>
@@ -36,6 +36,7 @@
   </section>
 
   <section class="mixes" aria-label="What to mix">
+    <div id="spot" hidden></div>
     <div class="head"><h2>Piles to mix</h2><span id="status" role="status"></span></div>
     <ol id="piles"></ol>
     <p class="note">Left half is the painting, right half is your mix. Colors are estimates, so mix a small pile and check it by eye. Add dark paint a little at a time.</p>

@@ -3,6 +3,7 @@
 Give it a photo of a painting and the oil paints you own. It splits the painting into areas and tells you what to mix for each one, in parts.
 
 - **Areas:** choose up to 18 piles. Each gets a number on the painting and a recipe such as `2 Yellow Ochre + 1 Ultramarine Blue`.
+- **Any spot:** click the painting to get a recipe for the color there.
 - **In your paints:** previews the painting using only the colors your tubes can make.
 
 Photos never leave your device.
