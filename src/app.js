@@ -4,7 +4,7 @@ import { linearToHex, hexToLinear, linearToLab, deltaE, percent, toLinear, toGam
 import { WHITES, sample, readPaint } from './photo.js';
 import { describe, amountWords } from './fix.js';
 import { paintOrder, paintAmounts } from './plan.js';
-import { Player } from './player.js';
+import { Player, LENGTH } from './player.js';
 
 const LINEAR = Float64Array.from({ length: 256 }, (_, i) => toLinear(i / 255));
 const $ = (id) => document.getElementById(id);
@@ -196,6 +196,7 @@ const calm = matchMedia('(prefers-reduced-motion: reduce)'), canSave = !!Player.
 const TONES = ['darks', 'middle tones', 'lights'];
 let painted = '', photos = 0, spoke = 0, state = 'waiting', resume = false;
 const player = new Player($('stage'), (news) => {
+  if (news.time != null) { showTime(news.time); return; }
   const [chip, text] = $('now').children;
   if (news.state || news.ready) {
     if (news.state) { state = news.state; spoke = 0; }
@@ -203,11 +204,11 @@ const player = new Player($('stage'), (news) => {
     if (state === 'waiting') text.textContent = 'Painting…';
     if (state === 'done' && news.state) text.textContent = `Finished with ${news.tubes} ${news.tubes === 1 ? 'tube' : 'tubes'} of paint.`;
     if (state === 'failed') text.textContent = 'The painting stopped working. Reload the page.';
-    if (state !== 'playing') markPiles([]);
+    if (state !== 'playing' && state !== 'paused') markPiles([]);
     controls(); return;
   }
   // Change the words slowly enough to read.
-  if (performance.now() - spoke < 1100) return;
+  if (!news.now && performance.now() - spoke < 1100) return;
   spoke = performance.now();
   const { name, tone, from: [a, b], half, color } = news;
   chip.style.cssText = `background:${linearToHex(color)}`;
@@ -221,10 +222,21 @@ function controls() {
   const rec = !!player.recorder;
   $('playPause').textContent = { playing: 'Pause', done: 'Play again' }[state] || 'Play';
   $('playPause').disabled = rec || state === 'waiting' || state === 'failed';
+  $('seek').disabled = rec || state === 'failed';
   $('skip').hidden = rec || (state !== 'playing' && state !== 'paused');
   $('video').hidden = !canSave || state === 'failed' || !player.ready;
   $('video').textContent = rec ? 'Recording, keep this tab open. Cancel' : 'Save video';
 }
+const clock = (s) => `0:${String(Math.floor(s)).padStart(2, '0')}`;
+function showTime(s) {
+  if (!player.held) $('seek').value = s;
+  $('time').textContent = `${clock(s)} / ${clock(LENGTH)}`; $('seek').setAttribute('aria-valuetext', `${Math.floor(s)} of ${LENGTH} seconds`);
+}
+$('seek').max = LENGTH;
+// Painting waits while you drag, then carries on from there if it was playing.
+$('seek').oninput = () => { player.held = true; player.seek(+$('seek').value); };
+['change', 'pointerup', 'pointercancel', 'blur'].forEach((e) => $('seek').addEventListener(e, () => { player.held = false; }));
+$('stage').onclick = () => { if (!$('playPause').disabled) player.toggle(); };
 function startPainting() {
   if (!results.length) return;
   // Only start over when the picture or its paint changed.
@@ -251,7 +263,7 @@ function setView(next) {
 }
 document.querySelectorAll('[data-view]').forEach((b) => { b.onclick = () => setView(b.dataset.view); });
 $('playPause').onclick = () => player.toggle();
-$('skip').onclick = () => player.skip();
+$('skip').onclick = () => player.seek(LENGTH);
 $('video').onclick = async () => {
   if (player.recorder) { player.pause(); return; }
   let blob = null;

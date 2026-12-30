@@ -4,10 +4,12 @@ import { PaintCanvas } from './canvas.js';
 import { loadPalette } from './strokes.js';
 
 const SECONDS = [3, 6, 7, 7, 6]; // for each layer
+export const LENGTH = SECONDS.reduce((a, b) => a + b);
+const MARKS = [6, 4, 4, 4, 3]; // saved points in each layer, for jumping back quickly
 const SCREEN = Uint8Array.from({ length: 4097 }, (_, i) => Math.round(255 * toGamma(i / 4096)));
 
 export class Player {
-  // `tell` hears about each stroke as the brush moves, and { state } when playing, paused, waiting or done.
+  // `tell` hears about each stroke as the brush moves, { time } in seconds, and { state } when playing, paused, waiting or done.
   constructor(canvas, tell) { this.el = canvas; this.tell = tell; this.ctx = canvas.getContext('2d'); this.run = 0; this.playing = false; }
 
   load({ rgb, w, h, piles, grays, white }, { play = true, finish = false } = {}) {
@@ -15,7 +17,8 @@ export class Player {
     this.el.width = w; this.el.height = h;
     this.paint = new PaintCanvas(w, h); this.pixels = this.ctx.createImageData(w, h); this.pixels.data.fill(255);
     this.colors = [loadPalette(piles, white), loadPalette(grays, white)];
-    this.layers = []; this.ready = false; this.rewind(); this.playing = play; this.finish = finish;
+    this.layers = []; this.marks = []; this.ready = false; this.held = false; this.rewind(); this.playing = play;
+    if (finish) this.target = LENGTH;
     this.worker = new Worker(new URL('./painter.js', import.meta.url), { type: 'module' });
     this.worker.onmessage = ({ data }) => {
       if (data.done) { this.ready = true; this.worker.terminate(); this.worker = null; this.tell({ ready: true }); } else {
@@ -23,7 +26,6 @@ export class Player {
         let sum = 0; const ends = data.strokes.map((s) => (sum += Math.sqrt(s.r * s.points.length)));
         this.layers.push({ ...data, ends: ends.map((e) => e / sum) });
       }
-      if (this.finish && this.ready) { this.finish = false; this.jump(); }
     };
     this.worker.onerror = () => { this.stop(); this.tell({ state: 'failed' }); };
     this.worker.postMessage({ rgb, w, h, piles, grays, white });
@@ -37,41 +39,76 @@ export class Player {
       if (me !== this.run) return;
       // A slow frame slows the painting down instead of skipping ahead.
       const dt = last == null ? 0 : Math.min(0.05, (now - last) / 1000); last = now;
-      if (this.playing) this.advance(dt);
+      if (this.target != null) this.chase(); else if (this.playing && !this.held) this.advance(dt); else return void requestAnimationFrame(frame);
+      this.tell({ time: this.target ?? this.time });
       requestAnimationFrame(frame);
     };
     requestAnimationFrame(frame);
   }
 
-  rewind() { this.used = new Set(); this.at = 0; this.next = 0; this.time = 0; this.paint.clear(); this.show([0, 0, this.el.width - 1, this.el.height - 1]); }
+  whole() { return [0, 0, this.el.width - 1, this.el.height - 1]; }
+  rewind() { this.target = null; this.at = 0; this.next = 0; this.part = 0; this.paint.clear(); this.show(this.whole()); this.tell({ time: 0 }); }
+
+  // Seconds since the first stroke.
+  get time() { return SECONDS.slice(0, this.at).reduce((a, b) => a + b, 0) + (SECONDS[this.at] || 0) * Math.min(1, this.part); }
 
   advance(dt) {
     const layer = this.layers[this.at];
     if (!layer) { if (this.ready) this.end(); return; }
-    this.time += dt / SECONDS[this.at];
+    this.part += dt / SECONDS[this.at];
     let box = null, stroke = null;
-    while (this.next < layer.strokes.length && layer.ends[this.next] <= this.time) { stroke = layer.strokes[this.next++]; box = this.grow(box, this.brush(layer, stroke)); }
+    while (this.next < layer.strokes.length && layer.ends[this.next] <= this.part) { stroke = layer.strokes[this.next]; box = this.grow(box, this.brush(layer)); }
     if (box) this.show(box);
-    if (stroke) { const { from, half, color } = this.colors[layer.gray ? 1 : 0][stroke.paint]; this.tell({ name: layer.name, tone: stroke.tone, gray: layer.gray, from, half, color }); }
-    if (this.next >= layer.strokes.length) { this.at++; this.next = 0; this.time = 0; }
+    if (stroke) this.describe(layer, stroke);
+    if (this.next >= layer.strokes.length) this.turn();
+  }
+  turn() { this.at++; this.next = 0; this.part = 0; }
+
+  // Jump to a time in seconds. Going back starts from the nearest saved point.
+  seek(time) {
+    if (this.recorder || !this.paint) return;
+    this.target = Math.max(0, Math.min(LENGTH, time));
+    if (this.done) { this.done = false; this.tell({ state: 'paused' }); }
+    const now = this.time, best = this.marks.filter((m) => m.time <= this.target && (this.target < now || m.time > now)).sort((a, b) => b.time - a.time)[0];
+    if (best) { this.paint.restore(best.copy); this.at = best.at; this.next = best.next; this.part = best.part; this.show(this.whole()); }
   }
 
-  brush(layer, s) {
-    const paint = this.colors[layer.gray ? 1 : 0][s.paint];
-    paint.tubes.forEach((t) => this.used.add(t));
-    return this.paint.lay(s, paint);
+  // Paints toward the target for a moment, then lets the screen catch up.
+  chase() {
+    const stop = performance.now() + 40; let layer;
+    while ((layer = this.layers[this.at])) {
+      const start = this.time - SECONDS[this.at] * this.part, part = (this.target - start) / SECONDS[this.at];
+      while (this.next < layer.strokes.length && layer.ends[this.next] <= part + 1e-6) {
+        this.part = layer.ends[this.next]; this.brush(layer);
+        if (performance.now() > stop) { this.show(this.whole()); return; }
+      }
+      if (this.next >= layer.strokes.length) { this.turn(); continue; }
+      this.part = Math.max(this.part, part); this.target = null; this.show(this.whole());
+      this.describe(layer, layer.strokes[Math.max(0, this.next - 1)], true); return;
+    }
+    this.show(this.whole());
+    if (this.ready) { this.target = null; this.end(); }
+  }
+
+  describe(layer, stroke, now) { const { from, half, color } = this.colors[layer.gray ? 1 : 0][stroke.paint]; this.tell({ name: layer.name, tone: stroke.tone, gray: layer.gray, from, half, color, now }); }
+
+  // Paints the next stroke, saving the canvas first if it's time to.
+  brush(layer) {
+    const n = MARKS[this.at], end = (i) => (i ? layer.ends[i - 1] : 0), part = end(this.next);
+    if (this.next === 0 || Math.floor(part * n) > Math.floor(end(this.next - 1) * n)) {
+      const { at, next } = this;
+      if (!this.marks.some((m) => m.at === at && m.next === next)) this.marks.push({ at, next, part, time: SECONDS.slice(0, at).reduce((a, b) => a + b, 0) + SECONDS[at] * part, copy: this.paint.save() });
+    }
+    const s = layer.strokes[this.next++];
+    return this.paint.lay(s, this.colors[layer.gray ? 1 : 0][s.paint]);
   }
   grow(a, b) { return !b ? a : !a ? b : [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]; }
 
-  // Skip straight to the finished painting.
-  jump() {
-    for (; this.at < this.layers.length; this.at++, this.next = 0) for (const l = this.layers[this.at]; this.next < l.strokes.length; this.next++) this.brush(l, l.strokes[this.next]);
-    this.show([0, 0, this.el.width - 1, this.el.height - 1]); this.end();
+  end() {
+    this.playing = false; this.done = true;
+    const used = new Set(this.layers.flatMap((l) => [...new Set(l.strokes.map((s) => s.paint))].flatMap((p) => this.colors[l.gray ? 1 : 0][p].tubes)));
+    this.tell({ time: LENGTH }); this.tell({ state: 'done', tubes: used.size }); this.recorder?.stop();
   }
-
-  skip() { if (this.ready) this.jump(); else { this.playing = false; this.finish = true; this.tell({ state: 'waiting' }); } }
-
-  end() { this.playing = false; this.done = true; this.tell({ state: 'done', tubes: this.used.size }); this.recorder?.stop(); }
   toggle() {
     if (this.done) { this.done = false; this.rewind(); this.playing = true; } else this.playing = !this.playing;
     this.tell({ state: this.playing ? 'playing' : 'paused' });
@@ -107,7 +144,7 @@ export class Player {
     return new Promise((resolve) => {
       rec.ondataavailable = (e) => { if (e.data.size) parts.push(e.data); };
       rec.onstop = () => { if (this.recorder === rec) this.recorder = null; document.removeEventListener('visibilitychange', hide); stream.getTracks().forEach((t) => t.stop()); resolve(rec.dropped || !parts.length ? null : new Blob(parts, { type: type.split(';')[0] })); };
-      this.done = false; this.rewind(); rec.start(500); this.playing = true; this.tell({ state: 'playing' });
+      this.done = this.held = false; this.rewind(); rec.start(500); this.playing = true; this.tell({ state: 'playing' });
     });
   }
 }
