@@ -104,6 +104,7 @@ function renderPiles() {
 
 let round = 0;
 async function remix() {
+  $('advice').hidden = true;
   $('tubeCount').textContent = `${own.size} selected`;
   if (!areas) return;
   const me = ++round;
@@ -184,5 +185,17 @@ function renderTubes() {
     return g;
   }));
 }
+
+$('suggest').onclick = async () => {
+  if (!areas || !own.size) return;
+  const p = $('advice'), me = round; p.hidden = false; p.textContent = 'Trying every other tube…'; $('suggest').disabled = true;
+  const best = await ask('suggest', areas.areas.map((a) => a.color), TUBES.filter((t) => !own.has(t.id)).map(tube));
+  $('suggest').disabled = false;
+  if (me !== round) return;
+  const n = best?.helps.map((i) => i + 1);
+  p.textContent = best ? `${best.tube.name}. It gets you closer on ${n.length > 1 ? `piles ${n.slice(0, -1).join(', ')} and ${n.at(-1)}` : `pile ${n[0]}`}.`
+    : results.some((r) => r.off >= 5) ? 'No single tube helps much. Some colors here are brighter than these paints can get.'
+    : 'None. Your tubes already cover this painting well.';
+};
 
 renderTubes(); example('girl-with-a-pearl-earring');
