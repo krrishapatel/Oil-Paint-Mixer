@@ -61,6 +61,9 @@ export function linearToLab([r, g, b]) {
   return [116 * f(y) - 16, 500 * (f(x) - f(y)), 200 * (f(y) - f(z))];
 }
 
+// 100 is identical, and 0 is as different as black and white.
+export const percent = (off) => Math.max(0, Math.round(100 - off));
+
 // CIEDE2000: about 1 is the smallest difference most people can see.
 export function deltaE([L1, a1, b1], [L2, a2, b2]) {
   const rad = Math.PI / 180;

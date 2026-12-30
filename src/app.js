@@ -1,6 +1,6 @@
 import { TUBES, STARTER } from './tubes.js';
 import { findAreas } from './areas.js';
-import { linearToHex, toLinear, toGamma } from './color.js';
+import { linearToHex, percent, toLinear, toGamma } from './color.js';
 
 const LINEAR = Float64Array.from({ length: 256 }, (_, i) => toLinear(i / 255));
 const $ = (id) => document.getElementById(id);
@@ -83,10 +83,8 @@ function draw() {
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 
 function quality(off) {
-  if (off < 2) return 'Very close match';
-  if (off < 5) return 'Close match';
-  if (off < 10) return 'Near, but you will see a difference';
-  return 'Your tubes can’t reach this color';
+  const match = `${percent(off)}% match`;
+  return off < 5 ? match : off < 10 ? `${match}, you will see a difference` : `${match}, your tubes can’t reach this color`;
 }
 
 function row(tag, label, color, result, share) {
@@ -98,7 +96,7 @@ function row(tag, label, color, result, share) {
   for (const x of result.list) { const i = el('i'); i.style.cssText = `flex:${x.parts};background:${x.tube.mass}`; dabs.append(i); }
   const how = el('div', 'how'); text.append(how);
   how.append(el('span', result.off >= 5 ? 'far' : '', quality(result.off)));
-  if (share != null) how.append(`, ${share < 0.01 ? 'under 1' : Math.round(share * 100)}% of the painting`);
+  if (share != null) how.append(`, covers ${share < 0.01 ? 'under 1' : Math.round(share * 100)}% of the painting`);
   return li;
 }
 
