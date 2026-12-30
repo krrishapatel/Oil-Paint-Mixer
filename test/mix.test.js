@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { TUBES, STARTER } from '../src/tubes.js';
 import { mix, buildMixes, match } from '../src/mix.js';
 import { hexToLinear, linearToLab, linearToHex, deltaE } from '../src/color.js';
+import { findAreas } from '../src/areas.js';
 
 const by = Object.fromEntries(TUBES.map((x) => [x.id, x])), white = by.white;
 const lab = (o) => linearToLab(mix(Object.keys(o).map((k) => by[k]), Object.values(o), white));
@@ -44,4 +45,14 @@ test('can try white as the missing tube', () => {
 });
 test('gets as close as it can to colors out of reach', () => {
   assert.ok(match(buildMixes(STARTER.map((i) => by[i]), white), hexToLinear('#f0f0ff')).off < 9.5);
+});
+test('splits a picture into its colors and ignores specks', () => {
+  const w = 60, h = 40, px = new Uint8ClampedArray(w * h * 4), c = [[200, 40, 30], [30, 60, 160], [230, 220, 200]];
+  for (let i = 0; i < w * h; i++) px.set([...c[Math.floor((i % w) / 20)], 255], i * 4);
+  px.set([0, 255, 0, 255], (10 * w + 10) * 4);
+  const r = findAreas(px, w, h, 3);
+  assert.equal(r.areas.length, 3);
+  assert.equal(r.map[10 * w + 10], r.map[10 * w + 5]);
+  for (const a of r.areas) assert.ok(Math.abs(a.share - 1 / 3) < 0.01);
+  assert.deepEqual(r.areas.map((a) => r.map[a.spot[1] * w + a.spot[0]]), [0, 1, 2]);
 });
