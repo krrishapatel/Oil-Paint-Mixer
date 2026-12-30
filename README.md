@@ -1,5 +1,7 @@
 # Oil Paint Mixer
 
+**[Try it](https://krrishapatel.github.io/Oil-Paint-Mixer/)**
+
 Give it a photo of a painting and the oil paints you own. It splits the painting into areas and tells you what to mix for each one, in parts.
 
 - **Areas:** choose up to 18 piles. Each gets a number on the painting and a recipe such as `2 Yellow Ochre + 1 Ultramarine Blue`.
