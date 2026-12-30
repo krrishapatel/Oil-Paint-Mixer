@@ -48,6 +48,16 @@
     <div class="head"><h2>Your tubes</h2><span id="tubeCount"></span><button class="link" id="suggest">Which tube should I buy next?</button></div>
     <p id="advice" role="status" hidden></p>
     <div id="tubes"></div>
+    <details>
+      <summary>Match a tube to your real paint</summary>
+      <p>Paint two swatches: one straight from the tube, and one with 1 part paint to 4 parts white. Photograph them in daylight, then pick each color here.</p>
+      <div class="tune">
+        <label>Tube <select id="tuneTube"></select></label>
+        <label>Straight <input type="color" id="tuneMass"></label>
+        <label id="tintWrap">With white <input type="color" id="tuneTint"></label>
+        <button class="link" id="tuneReset">Reset this tube</button>
+      </div>
+    </details>
   </section>
 </main>
 <script type="module" src="src/app.js"></script>

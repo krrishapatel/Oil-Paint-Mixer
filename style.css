@@ -59,6 +59,13 @@ canvas { display: block; max-width: 100%; max-height: 74vh; cursor: crosshair; }
 .tube .sw i { flex: 1; }
 .tube[aria-pressed=true] { background: var(--panel); border-color: var(--ink); color: var(--ink); }
 .tube[aria-pressed=true] .sw { opacity: 1; }
+details { margin-top: 22px; }
+summary { cursor: pointer; }
+details p { color: var(--soft); max-width: 62ch; margin: 8px 0 12px; }
+.tune { display: flex; flex-wrap: wrap; gap: 12px 22px; align-items: center; }
+.tune label { display: flex; align-items: center; gap: 8px; }
+.tune select { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 6px; }
+input[type=color] { width: 46px; height: 32px; padding: 0; border: 1px solid var(--line); background: none; }
 
 @media (max-width: 860px) {
   header { padding: 20px 16px 14px; }

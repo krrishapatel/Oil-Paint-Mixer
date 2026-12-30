@@ -6,6 +6,7 @@ Give it a photo of a painting and the oil paints you own. It splits the painting
 - **Any spot:** click the painting to get a recipe for the color there.
 - **In your paints:** previews the painting using only the colors your tubes can make.
 - **Next tube:** suggests a paint that would bring your piles closer.
+- **Your real paint:** replace a tube's color with your own swatches.
 
 Photos never leave your device.
 
