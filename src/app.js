@@ -11,7 +11,7 @@ const store = {
 
 let own = new Set(store.get('own', STARTER));
 let tuned = store.get('tuned', {});
-let view = 'photo', picture = null, areas = null, results = [], hover = -1, pinned = -1, spot = null;
+let view = 'photo', picture = null, areas = null, results = [], grays = [], hover = -1, pinned = -1, spot = null;
 const tube = (t) => ({ ...t, ...tuned[t.id] });
 const owned = () => TUBES.filter((t) => own.has(t.id)).map(tube);
 
@@ -21,9 +21,16 @@ const waiting = new Map();
 let jobs = 0;
 worker.onmessage = ({ data }) => { waiting.get(data.id)?.(data.out); waiting.delete(data.id); };
 worker.onerror = () => { $('status').textContent = 'The mixer stopped working. Reload the page.'; };
-const ask = (job, colors, spares) => new Promise((done) => {
-  const id = ++jobs; waiting.set(id, done); worker.postMessage({ id, job, tubes: owned(), colors, spares });
+const ask = (job, colors, spares, tubes = owned()) => new Promise((done) => {
+  const id = ++jobs; waiting.set(id, done); worker.postMessage({ id, job, tubes, colors, spares });
 });
+
+// A gray underpainting needs only black and white.
+const grayTubes = () => {
+  const black = own.has('mars-black') && !own.has('ivory-black') ? 'mars-black' : 'ivory-black';
+  return TUBES.filter((t) => t.id === 'white' || t.id === black).map(tube);
+};
+const gray = (c) => { const y = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; return [y, y, y]; };
 
 const canvas = $('view'), ctx = canvas.getContext('2d');
 
@@ -97,8 +104,10 @@ function row(tag, label, color, result, share) {
 
 function renderPiles() {
   hover = pinned = -1;
+  const values = view === 'values', list = values ? grays : results;
+  $('listTitle').textContent = values ? 'Grays to mix' : 'Piles to mix';
   $('piles').replaceChildren(...areas.areas.map((a, i) => {
-    const li = row('li', i + 1, a.color, results[i], a.share);
+    const li = row('li', i + 1, values ? gray(a.color) : a.color, list[i], a.share);
     li.dataset.i = i;
     li.onpointerenter = (e) => { if (e.pointerType === 'mouse') { hover = i; draw(); } };
     li.onpointerleave = (e) => { if (e.pointerType === 'mouse') { hover = pinned; draw(); } };
@@ -121,15 +130,17 @@ async function remix() {
   const me = ++round;
   if (!own.size) { $('status').textContent = 'Pick at least one tube.'; $('piles').replaceChildren(); $('spot').hidden = true; return; }
   $('status').textContent = 'Mixing…';
-  const [out] = await Promise.all([ask('match', areas.areas.map((a) => a.color)), spot && remixSpot()]);
+  const colors = areas.areas.map((a) => a.color);
+  const [out, dull] = await Promise.all([ask('match', colors), ask('match', colors.map(gray), [], grayTubes()), spot && remixSpot()]);
   if (me !== round) return;
-  results = out; $('status').textContent = 'Dark to light'; renderPiles(); draw();
+  results = out; grays = dull; $('status').textContent = 'Dark to light'; renderPiles(); draw();
 }
 
 async function remixSpot() {
-  const mine = spot, [r] = await ask('match', [mine.color]);
-  if (spot !== mine || !own.size) return;
-  $('spot').replaceChildren(row('div', '◎', mine.color, r)); $('spot').hidden = false;
+  const mine = spot, seen = view, values = view === 'values', color = values ? gray(mine.color) : mine.color;
+  const [r] = await ask('match', [color], [], values ? grayTubes() : owned());
+  if (spot !== mine || view !== seen || !own.size) return;
+  $('spot').replaceChildren(row('div', '◎', color, r)); $('spot').hidden = false;
 }
 
 function split() {
@@ -170,13 +181,16 @@ canvas.onclick = (e) => {
 };
 
 document.querySelectorAll('[data-view]').forEach((b) => { b.onclick = () => {
-  view = b.dataset.view; document.querySelectorAll('[data-view]').forEach((o) => o.setAttribute('aria-pressed', o === b)); draw();
+  view = b.dataset.view; document.querySelectorAll('[data-view]').forEach((o) => o.setAttribute('aria-pressed', o === b));
+  if (results.length) renderPiles();
+  if (spot) remixSpot();
+  draw();
 }; });
 document.querySelectorAll('[data-example]').forEach((b) => { b.onclick = () => example(b.dataset.example); });
 $('print').onclick = () => {
   if (!results.length) return;
-  const was = view, mark = spot; view = 'areas'; hover = -1; spot = null; draw();
-  addEventListener('afterprint', () => { view = was; spot = mark; hover = pinned; draw(); }, { once: true });
+  const was = view, mark = spot; view = 'areas'; spot = null; renderPiles(); draw();
+  addEventListener('afterprint', () => { view = was; spot = mark; renderPiles(); draw(); }, { once: true });
   print();
 };
 $('count').oninput = () => { $('countOut').textContent = $('count').value; };

@@ -1,17 +1,20 @@
 import { TUBES } from './tubes.js';
 import { buildMixes, match } from './mix.js';
 
-let mixes = null, key = '';
+// Keeps the last few tube sets, so switching views is instant.
+const ready = new Map();
 
 function load(tubes) {
-  const now = JSON.stringify(tubes);
-  if (now === key) return;
-  mixes = buildMixes(tubes, tubes.find((t) => t.id === 'white') || TUBES[0]);
-  key = now;
+  const key = JSON.stringify(tubes);
+  if (!ready.has(key)) {
+    if (ready.size > 2) ready.delete(ready.keys().next().value);
+    ready.set(key, buildMixes(tubes, tubes.find((t) => t.id === 'white') || TUBES[0]));
+  }
+  return ready.get(key);
 }
 
 onmessage = ({ data: { id, job, tubes, colors, spares } }) => {
-  load(tubes);
+  const mixes = load(tubes);
   let out = colors.map((c) => match(mixes, c));
   if (job === 'suggest') {
     // The one extra tube that brings the piles closest overall.
