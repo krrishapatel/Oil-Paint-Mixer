@@ -55,6 +55,10 @@ export class PaintCanvas {
 
   clear() { for (let i = 0; i < this.rgb.length; i++) this.rgb[i] = GROUND[i % 3]; this.height.fill(0); }
 
+  // A compact copy to come back to later. Square roots keep the darks precise.
+  save() { return { rgb: Uint16Array.from(this.rgb, (v) => Math.sqrt(Math.min(1, Math.max(0, v))) * 65535 + 0.5), height: this.height.slice() }; }
+  restore({ rgb, height }) { for (let i = 0; i < rgb.length; i++) this.rgb[i] = (rgb[i] / 65535) ** 2; this.height.set(height); }
+
   // stroke: { points: [x, y, ...], r, load, seed }. Returns the changed rectangle.
   lay(stroke, paint) {
     const { points: p, r, load } = stroke, { w, h, stamp, rgb, height } = this, T = tableOf(paint);

@@ -58,6 +58,15 @@ test('playing the strokes back gives the same painting every time', () => {
   assert.deepEqual(again.rgb, canvas.rgb);
 });
 
+test('a saved canvas comes back the same, to the eye', () => {
+  const c = new PaintCanvas(40, 40), p = loadPaint(one('burnt-sienna'), white);
+  c.lay({ points: [10, 10, 30, 30], r: 8, load: 1, seed: 3 }, p);
+  const before = c.rgb.slice(), high = c.height.slice(), copy = c.save();
+  c.lay({ points: [30, 10, 10, 30], r: 9, load: 1, seed: 4 }, loadPaint(one('ivory-black'), white)); c.restore(copy);
+  assert.deepEqual(c.height, high);
+  assert.ok(c.rgb.every((v, i) => Math.abs(v - before[i]) < 1e-4));
+});
+
 test('one pile and a tiny picture still work', () => {
   const tiny = new Float32Array(8 * 8 * 3).fill(0.4);
   for (const l of planStrokes(tiny, 8, 8, loadPalette([one(white.id)], white), loadPalette([one(white.id)], white))) assert.ok(l.canvas.rgb.every(Number.isFinite));
