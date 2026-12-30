@@ -1,6 +1,9 @@
 import { TUBES, STARTER } from './tubes.js';
 import { findAreas } from './areas.js';
-import { linearToHex, percent, toLinear, toGamma } from './color.js';
+import { linearToHex, hexToLinear, linearToLab, deltaE, percent, toLinear, toGamma } from './color.js';
+import { WHITES, sample, readPaint } from './photo.js';
+import { describe, amountWords } from './fix.js';
+import { paintOrder, paintAmounts } from './plan.js';
 
 const LINEAR = Float64Array.from({ length: 256 }, (_, i) => toLinear(i / 255));
 const $ = (id) => document.getElementById(id);
@@ -10,9 +13,13 @@ const store = {
 };
 
 let own = new Set(store.get('own', STARTER));
-let tuned = store.get('tuned', {});
+let tuned = store.get('tuned', {}), learned = {};
+// Photos of real piles. Anything malformed is dropped.
+const isPhoto = (o) => Array.isArray(o?.color) && o.color.length === 3 && o.color.every(Number.isFinite) && o.parts && Object.keys(o.parts).length > 0
+  && Object.entries(o.parts).every(([id, n]) => n > 0 && TUBES.some((t) => t.id === id));
+let seen = [store.get('seen', [])].flat().filter(isPhoto);
 let view = 'photo', picture = null, areas = null, results = [], grays = [], hover = -1, pinned = -1, spot = null;
-const tube = (t) => ({ ...t, ...tuned[t.id] });
+const tube = (t) => ({ ...t, ...tuned[t.id], learned: learned[t.id] });
 const owned = () => TUBES.filter((t) => own.has(t.id)).map(tube);
 
 // The search runs in a worker so the page never freezes.
@@ -21,9 +28,8 @@ const waiting = new Map();
 let jobs = 0;
 worker.onmessage = ({ data }) => { waiting.get(data.id)?.(data.out); waiting.delete(data.id); };
 worker.onerror = () => { $('status').textContent = 'The mixer stopped working. Reload the page.'; };
-const ask = (job, colors, spares, tubes = owned()) => new Promise((done) => {
-  const id = ++jobs; waiting.set(id, done); worker.postMessage({ id, job, tubes, colors, spares });
-});
+const send = (data) => new Promise((done) => { const id = ++jobs; waiting.set(id, done); worker.postMessage({ ...data, id }); });
+const ask = (job, colors, spares, tubes = owned()) => send({ job, tubes, colors, spares });
 
 // A gray underpainting needs only black and white.
 const grayTubes = () => {
@@ -97,6 +103,8 @@ function row(tag, label, color, result, share) {
   const how = el('div', 'how'); text.append(how);
   how.append(el('span', result.off >= 5 ? 'far' : '', quality(result.off)));
   if (share != null) how.append(`, covers ${share < 0.01 ? 'under 1' : Math.round(share * 100)}% of the painting`);
+  const fix = el('button', 'link fixit', 'Fix my pile'); how.append(fix);
+  fix.onclick = (e) => { e.stopPropagation(); openFix(`Fix pile ${label === '◎' ? 'for this spot' : label}`, result, color); };
   return li;
 }
 
@@ -126,18 +134,19 @@ async function remix() {
   $('tubeCount').textContent = `${own.size} selected`;
   if (!areas) return;
   const me = ++round;
-  if (!own.size) { $('status').textContent = 'Pick at least one tube.'; $('piles').replaceChildren(); $('spot').hidden = true; return; }
+  if (!own.size) { $('status').textContent = 'Pick at least one tube.'; $('piles').replaceChildren(); $('spot').hidden = true; $('plan').hidden = true; results = grays = []; draw(); return; }
   $('status').textContent = 'Mixing…';
   const colors = areas.areas.map((a) => a.color);
   const [out, dull] = await Promise.all([ask('match', colors), ask('match', colors.map(gray), [], grayTubes()), spot && remixSpot()]);
   if (me !== round) return;
-  results = out; grays = dull; $('status').textContent = 'Dark to light'; renderPiles(); draw();
+  if (!out || !dull) { $('status').textContent = 'Something went wrong while mixing. Reload the page.'; return; }
+  results = out; grays = dull; $('status').textContent = 'Dark to light'; renderPiles(); renderPlan(); draw();
 }
 
 async function remixSpot() {
-  const mine = spot, seen = view, values = view === 'values', color = values ? gray(mine.color) : mine.color;
-  const [r] = await ask('match', [color], [], values ? grayTubes() : owned());
-  if (spot !== mine || view !== seen || !own.size) return;
+  const mine = spot, was = view, values = view === 'values', color = values ? gray(mine.color) : mine.color;
+  const out = await ask('match', [color], [], values ? grayTubes() : owned()), r = out?.[0];
+  if (!out || spot !== mine || view !== was || !own.size) return;
   $('spot').replaceChildren(row('div', '◎', color, r)); $('spot').hidden = false;
 }
 
@@ -159,7 +168,7 @@ async function open(blob) {
   base.fillStyle = '#fff'; base.fillRect(0, 0, next.width, next.height); base.drawImage(next, 0, 0);
   const s = Math.min(1, 1400 / Math.max(picture.width, picture.height));
   canvas.width = Math.round(picture.width * s); canvas.height = Math.round(picture.height * s);
-  spot = null; hover = -1; $('spot').hidden = true; areas = null; draw();
+  spot = null; hover = -1; $('spot').hidden = true; areas = null; results = grays = []; mixed.clear(); draw();
   await new Promise((r) => setTimeout(r)); split(); draw(); await remix();
 }
 const example = async (name) => {
@@ -197,8 +206,10 @@ $('file').onchange = (e) => { if (e.target.files[0]) open(e.target.files[0]); e.
 const drop = $('drop');
 addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
 addEventListener('dragleave', (e) => { if (!e.relatedTarget) drop.classList.remove('over'); });
-addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files[0]) open(e.dataTransfer.files[0]); });
-addEventListener('paste', (e) => { const f = [...(e.clipboardData?.files || [])][0]; if (f) open(f); });
+// While a pile is being checked, a dropped or pasted photo is a photo of that pile.
+const receive = (file) => { if (file) (dialog.open ? openPhoto : open)(file); };
+addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); receive(e.dataTransfer.files[0]); });
+addEventListener('paste', (e) => { const f = [...(e.clipboardData?.files || [])][0]; receive(f); });
 
 function renderTubes() {
   const families = [...new Set(TUBES.map((t) => t.family))];
@@ -229,11 +240,137 @@ $('suggest').onclick = async () => {
 
 const sel = $('tuneTube');
 sel.append(...TUBES.map((t) => { const o = el('option', '', t.name); o.value = t.id; return o; }));
-const showTune = () => { const t = tube(TUBES.find((x) => x.id === sel.value)); $('tuneMass').value = t.mass; $('tintWrap').hidden = !t.tint; if (t.tint) $('tuneTint').value = t.tint; $('tuneReset').hidden = !tuned[sel.value]; };
-const saveTune = () => { store.set('tuned', tuned); showTune(); renderTubes(); remix(); };
+const showTune = () => { const t = tube(TUBES.find((x) => x.id === sel.value)); $('tuneMass').value = t.mass; $('tintWrap').hidden = $('snapTint').hidden = $('snapMass').hidden = !t.tint; if (t.tint) $('tuneTint').value = t.tint; $('tuneReset').hidden = !tuned[sel.value]; };
+const saveTune = async () => { store.set('tuned', tuned); showTune(); renderTubes(); await relearn(); remix(); };
 sel.onchange = showTune;
 $('tuneMass').onchange = () => { tuned[sel.value] = { ...tuned[sel.value], mass: $('tuneMass').value }; saveTune(); };
 $('tuneTint').onchange = () => { tuned[sel.value] = { ...tuned[sel.value], tint: $('tuneTint').value }; saveTune(); };
 $('tuneReset').onclick = () => { delete tuned[sel.value]; saveTune(); };
 
-renderTubes(); showTune(); example('girl-with-a-pearl-earring');
+function renderPlan() {
+  const cm = $('unit').value === 'cm' ? 1 : 2.54, wide = Math.min(1000 / cm, Math.max(1, +$('wide').value || 16)), tall = (wide * canvas.height) / canvas.width;
+  $('size').textContent = `× ${+tall.toFixed(1)} tall`;
+  const plan = paintAmounts(areas.areas, results, wide * cm, tall * cm, $('thick').value), ml = (v) => (v < 1 ? 'under 1 ml' : `${Math.round(v)} ml`);
+  const why = {
+    Darks: 'Keep these thin, so lighter paint can go over them.', 'Middle tones': 'Biggest areas first.',
+    Lights: 'Use a clean brush, so the darks don’t gray them.', 'Small accents': 'Save these for the end.',
+  };
+  const first = el('li', '', 'Underpainting: block in the shapes with thin gray paint, using the Light and dark view.');
+  $('steps').replaceChildren(first, ...paintOrder(areas.areas).map((s) => {
+    const li = el('li', '', `${s.name}. ${why[s.name]}`), chips = el('div', 'chips'); li.append(chips);
+    for (const i of s.piles) { const c = el('span'), sw = el('i'); sw.style.background = linearToHex(areas.areas[i].color); c.append(sw, `Pile ${i + 1}, ${ml(plan.piles[i])}`); chips.append(c); }
+    return li;
+  }));
+  $('squeeze').replaceChildren(...plan.tubes.map((x) => { const li = el('li'), sw = el('i'); sw.style.background = x.tube.mass; li.append(sw, el('span', '', x.tube.name), el('span', '', ml(x.ml))); return li; }));
+  $('squeezeNote').textContent = `About ${ml(plan.total)} in all, with some spare. A small tube holds 37 ml. This leaves out the underpainting. Squeeze out a third at a time, because paint skins over.`;
+  $('plan').hidden = false;
+}
+$('unit').onchange = () => { $('wide').value = +($('wide').value * ($('unit').value === 'cm' ? 2.54 : 1 / 2.54)).toFixed(1); if (results.length) renderPlan(); };
+for (const id of ['wide', 'thick']) $(id).oninput = () => { if (results.length) renderPlan(); };
+
+// Checking a real pile with a photo.
+const every = () => TUBES.map(tube), dialog = $('fix'), photo = $('fixView'), pen = photo.getContext('2d', { willReadFrequently: true });
+const mixed = new Map(); // piles already started, so a second photo continues from the first fix
+let job = null, shot = null, tap = 'white', marks = {}, note = null, check = 0;
+
+async function relearn() {
+  const now = seen, out = await send({ job: 'learn', seen, tubes: TUBES.map((t) => ({ ...t, ...tuned[t.id] })) });
+  if (now !== seen) return; // a newer photo arrived meanwhile
+  learned = out || {};
+  store.set('seen', seen); $('learned').hidden = !seen.length;
+  $('learned').firstElementChild.textContent = `Your recipes use what it learned from ${seen.length} photo${seen.length === 1 ? '' : 's'} of your paint.`;
+}
+const partsText = (parts) => Object.entries(parts).map(([id, n]) => `${+n.toFixed(1)} ${TUBES.find((t) => t.id === id).name}`).join(' + ');
+
+function startPhoto() {
+  shot = null; marks = {}; note = null; check++;
+  $('fixPhoto').hidden = $('fixAdded').hidden = true; $('fixOut').replaceChildren();
+  $('fixFresh').hidden = !mixed.has(job.key);
+  $('fixPile').textContent = `${job.target ? 'You mixed' : 'Swatch'}: ${partsText(job.parts)}`;
+}
+function openFix(title, result, target) {
+  const key = target ? linearToHex(target) : '', recipe = result.parts || Object.fromEntries(result.list.map((x) => [x.tube.id, x.parts]));
+  job = { key, recipe, parts: mixed.get(key) || recipe, target, tubes: view === 'values' ? grayTubes() : owned() };
+  $('fixTitle').textContent = title; startPhoto(); dialog.showModal();
+}
+function drawPhoto() {
+  pen.putImageData(shot, 0, 0);
+  for (const [k, m] of Object.entries(marks)) {
+    for (const [w, c, r] of [[3, '#fff', m.r], [1.5, '#000', m.r + 2]]) { pen.lineWidth = w; pen.strokeStyle = c; pen.beginPath(); pen.arc(m.x, m.y, r, 0, 7); pen.stroke(); }
+    pen.font = '600 18px system-ui, sans-serif'; pen.lineWidth = 4; pen.strokeStyle = '#000'; pen.fillStyle = '#fff';
+    const y = m.y > 40 ? m.y - m.r - 9 : m.y + m.r + 22; pen.textAlign = 'center'; pen.strokeText(k === 'white' ? 'White' : 'Paint', m.x, y); pen.fillText(k === 'white' ? 'White' : 'Paint', m.x, y);
+  }
+  document.querySelectorAll('[data-tap]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.tap === tap));
+}
+$('fixFile').onchange = (e) => { if (e.target.files[0]) openPhoto(e.target.files[0]); e.target.value = ''; };
+$('fixFresh').onclick = () => { mixed.delete(job.key); job = { ...job, parts: job.recipe }; startPhoto(); };
+async function openPhoto(file) {
+  const mine = job; let img;
+  try { img = await createImageBitmap(file); } catch { $('fixOut').textContent = 'That file didn’t open as an image. Try a JPG, PNG or WebP.'; return; }
+  if (mine !== job) return;
+  startPhoto();
+  const s = Math.min(1, 1000 / Math.max(img.width, img.height));
+  photo.width = Math.round(img.width * s); photo.height = Math.round(img.height * s);
+  pen.drawImage(img, 0, 0, photo.width, photo.height); shot = pen.getImageData(0, 0, photo.width, photo.height);
+  tap = 'white'; $('fixPhoto').hidden = false; drawPhoto();
+}
+document.querySelectorAll('[data-tap]').forEach((b) => { b.onclick = () => { tap = b.dataset.tap; drawPhoto(); }; });
+photo.onclick = (e) => {
+  const b = photo.getBoundingClientRect(), x = Math.round(((e.clientX - b.left) * photo.width) / b.width), y = Math.round(((e.clientY - b.top) * photo.height) / b.height);
+  marks[tap] = { x, y, r: Math.max(5, Math.round(Math.max(photo.width, photo.height) / 70)) };
+  if (tap === 'white' && !marks.paint) tap = 'paint';
+  drawPhoto(); readPhoto();
+};
+$('fixWhite').onchange = () => { if (shot) readPhoto(); };
+
+async function readPhoto() {
+  if (!marks.white || !marks.paint) return;
+  const mine = job, me = ++check, out = $('fixOut'), stale = () => mine !== job || me !== check;
+  $('fixAdded').hidden = true;
+  const at = (m) => sample(shot, m.x, m.y, m.r), read = readPaint(at(marks.white), at(marks.paint), $('fixWhite').value === 'paper' ? WHITES.paper : hexToLinear(tube(TUBES[0]).mass));
+  // Tapping again corrects this photo instead of counting twice.
+  if (note) { seen = seen.filter((o) => o !== note); note = null; await relearn(); if (stale()) return; }
+  if (read.problem) { out.textContent = read.problem; return; }
+  // Remember what this pile is made of, because its recipe on the page may change.
+  if (mine.key) mixed.set(mine.key, mine.parts);
+  out.textContent = 'Checking…';
+  const expected = await send({ job: 'expect', parts: mine.parts, tubes: every() });
+  if (stale() || !expected) return;
+  const surprise = deltaE(linearToLab(expected), linearToLab(read.color));
+  if (surprise < 35) { note = { parts: { ...mine.parts }, color: read.color.map((v) => +v.toFixed(5)) }; seen = [...seen, note].slice(-80); }
+  await relearn();
+  if (stale()) return;
+  const doubt = note ? null : el('p', '', 'This is very far from what those paints should make, so it won’t learn from this photo. Check both taps.');
+  if (!mine.target) {
+    out.replaceChildren(doubt || el('p', '', `Learned. Your paint is a ${percent(surprise)}% match to what it expected, and your recipes now use yours.`)); return;
+  }
+  const fix = await send({ job: 'fix', parts: mine.parts, color: read.color, target: mine.target, tubes: mine.tubes.map((t) => tube(TUBES.find((x) => x.id === t.id))), spares: every() });
+  if (stale() || !fix) return;
+  const pair = el('div', 'pair'), ends = el('div', 'ends'), say = el('p');
+  for (const c of [mine.target, read.color]) { const i = el('i'); i.style.background = linearToHex(c); pair.append(i); }
+  ends.append(el('span', '', 'The painting'), el('span', '', 'Your pile'));
+  say.append(el('strong', '', `${percent(fix.now)}% match. ${describe(read.color, mine.target)}`));
+  const parts = [pair, ends, say];
+  if (doubt) parts.push(doubt);
+  if (fix.adds.length) {
+    for (const a of fix.adds) { const n = Math.round(1 / a.fraction); parts.push(el('p', '', `Add ${amountWords(a.fraction)} ${a.tube.name}: about 1 part to ${n} part${n > 1 ? 's' : ''} of your pile.`)); }
+    parts.push(el('p', 'hint', `That should bring it to about ${percent(fix.after)}%. Add it in two goes, mixing in between.`));
+    job.adds = fix.adds; $('fixAdded').hidden = false;
+  } else parts.push(el('p', '', fix.now < 2 ? 'Go paint with it.' : fix.now < 4 ? 'That’s close enough to paint with.' : 'Nothing in your tubes gets it closer.'));
+  out.replaceChildren(...parts);
+  ($('fixAdded').hidden ? out : $('fixAdded')).scrollIntoView({ block: 'end', behavior: 'smooth' });
+}
+$('fixAdded').onclick = () => {
+  const parts = { ...job.parts };
+  for (const a of job.adds) parts[a.tube.id] = (parts[a.tube.id] || 0) + a.parts;
+  job = { ...job, parts }; mixed.set(job.key, parts); startPhoto();
+  $('fixOut').textContent = 'Now take another photo to check it.';
+};
+$('fixClose').onclick = () => dialog.close();
+dialog.onclose = () => { job = null; check++; remix(); };
+$('forget').onclick = async () => { seen = []; mixed.clear(); await relearn(); remix(); };
+const snap = (name, parts) => openFix(`${sel.selectedOptions[0].textContent}, ${name}`, { parts });
+$('snapMass').onclick = () => snap('straight', { [sel.value]: 1 });
+$('snapTint').onclick = () => snap('with white', { [sel.value]: 1, white: 4 });
+
+renderTubes(); showTune(); await relearn(); example('girl-with-a-pearl-earring');

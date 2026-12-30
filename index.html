@@ -40,20 +40,36 @@
     <div id="spot" hidden></div>
     <div class="head"><h2 id="listTitle">Piles to mix</h2><span id="status" role="status"></span><button class="link" id="print">Print mixing sheet</button></div>
     <ol id="piles"></ol>
-    <p class="note">Left half is the painting, right half is your mix. Colors are estimates, so mix a small pile and check it by eye. Add dark paint a little at a time.</p>
+    <p class="note">Left half is the painting, right half is your mix. The match is a prediction: 100% is identical, and below about 98% you can start to see a difference. Mix a small pile, then use “Fix my pile” to check it with a photo. Add dark paint a little at a time.</p>
   </section>
 
   </div>
 
+  <section class="box" id="plan" aria-label="Painting plan" hidden>
+    <div class="head"><h2>Painting plan</h2>
+      <label>Canvas width <input id="wide" type="number" min="1" max="1000" step="any" value="16"></label>
+      <select id="unit" aria-label="Unit"><option value="in">inches</option><option value="cm">cm</option></select>
+      <span id="size"></span>
+      <label>Paint <select id="thick"><option value="thin">thin</option><option value="medium" selected>medium</option><option value="thick">thick</option></select></label>
+    </div>
+    <div class="plan">
+      <div><h3>Paint in this order</h3><ol id="steps"></ol></div>
+      <div><h3>Squeeze out</h3><ul id="squeeze"></ul><p class="note" id="squeezeNote"></p></div>
+    </div>
+  </section>
+
   <section class="box" aria-label="Your tubes">
     <div class="head"><h2>Your tubes</h2><span id="tubeCount"></span><button class="link" id="suggest">Which tube should I buy next?</button></div>
     <p id="advice" role="status" hidden></p>
+    <p id="learned" hidden><span></span> <button class="link" id="forget">Forget them</button></p>
     <div id="tubes"></div>
     <details>
       <summary>Match a tube to your real paint</summary>
-      <p>Paint two swatches: one straight from the tube, and one with 1 part paint to 4 parts white. Photograph them in daylight, then pick each color here.</p>
+      <p>Do this once per tube and every recipe gets closer. Paint two swatches: one straight from the tube, and one with 1 part paint to 4 parts white. Photograph each next to something white, or pick the colors yourself.</p>
       <div class="tune">
         <label>Tube <select id="tuneTube"></select></label>
+        <button class="link" id="snapMass">Photo of it straight</button>
+        <button class="link" id="snapTint">Photo of it with white</button>
         <label>Straight <input type="color" id="tuneMass"></label>
         <label id="tintWrap">With white <input type="color" id="tuneTint"></label>
         <button class="link" id="tuneReset" hidden>Undo my changes to this tube</button>
@@ -61,6 +77,22 @@
     </details>
   </section>
 </main>
+
+<dialog id="fix" aria-labelledby="fixTitle">
+  <div class="head"><h2 id="fixTitle"></h2><button class="link" id="fixClose">Close</button></div>
+  <p><span id="fixPile"></span> <button class="link" id="fixFresh" hidden>I started a new pile</button></p>
+  <div class="under">
+    <label class="open"><span id="fixOpen">Take or open a photo</span><input id="fixFile" type="file" accept="image/*"></label>
+    <label>White is <select id="fixWhite"><option value="paint">titanium white paint</option><option value="paper">white paper</option></select></label>
+  </div>
+  <p class="hint" id="fixHow">Put a dab of white right beside the pile, in the same light. Avoid shadows, glare and flash.</p>
+  <div id="fixPhoto" hidden>
+    <div class="views" role="group" aria-label="What to tap"><button data-tap="white">1. Tap the white</button><button data-tap="paint">2. Tap your paint</button></div>
+    <canvas id="fixView" tabindex="0" aria-label="Your photo. Tap the white, then your paint."></canvas>
+  </div>
+  <div id="fixOut" role="status"></div>
+  <button class="open" id="fixAdded" hidden>I added all of it</button>
+</dialog>
 <script type="module" src="src/app.js"></script>
 </body>
 </html>
