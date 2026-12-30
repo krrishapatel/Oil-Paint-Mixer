@@ -231,11 +231,11 @@ $('suggest').onclick = async () => {
 
 const sel = $('tuneTube');
 sel.append(...TUBES.map((t) => { const o = el('option', '', t.name); o.value = t.id; return o; }));
-const showTune = () => { const t = tube(TUBES.find((x) => x.id === sel.value)); $('tuneMass').value = t.mass; $('tintWrap').hidden = !t.tint; if (t.tint) $('tuneTint').value = t.tint; };
-const saveTune = () => { store.set('tuned', tuned); renderTubes(); remix(); };
+const showTune = () => { const t = tube(TUBES.find((x) => x.id === sel.value)); $('tuneMass').value = t.mass; $('tintWrap').hidden = !t.tint; if (t.tint) $('tuneTint').value = t.tint; $('tuneReset').hidden = !tuned[sel.value]; };
+const saveTune = () => { store.set('tuned', tuned); showTune(); renderTubes(); remix(); };
 sel.onchange = showTune;
 $('tuneMass').onchange = () => { tuned[sel.value] = { ...tuned[sel.value], mass: $('tuneMass').value }; saveTune(); };
 $('tuneTint').onchange = () => { tuned[sel.value] = { ...tuned[sel.value], tint: $('tuneTint').value }; saveTune(); };
-$('tuneReset').onclick = () => { delete tuned[sel.value]; showTune(); saveTune(); };
+$('tuneReset').onclick = () => { delete tuned[sel.value]; saveTune(); };
 
 renderTubes(); showTune(); example('girl-with-a-pearl-earring');
