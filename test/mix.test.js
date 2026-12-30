@@ -1,10 +1,28 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { deltaE } from '../src/color.js';
+import { TUBES } from '../src/tubes.js';
+import { mix } from '../src/mix.js';
+import { hexToLinear, linearToLab, deltaE } from '../src/color.js';
+
+const by = Object.fromEntries(TUBES.map((x) => [x.id, x])), white = by.white;
+const lab = (o) => linearToLab(mix(Object.keys(o).map((k) => by[k]), Object.values(o), white));
+const hexLab = (h) => linearToLab(hexToLinear(h));
 
 test('CIEDE2000 matches published test pairs', () => {
   for (const [a, b, want] of [
     [[50, 2.6772, -79.7751], [50, 0, -82.7485], 2.0425], [[50, 2.5, 0], [73, 25, -18], 27.1492],
     [[60.2574, -34.0099, 36.2677], [60.4626, -34.1751, 39.4387], 1.2644], [[2.0776, 0.0795, -1.135], [0.9033, -0.0636, -0.5514], 0.9082],
   ]) assert.ok(Math.abs(deltaE(a, b) - want) < 1e-3, `${deltaE(a, b)} vs ${want}`);
+});
+test('every tube reproduces both of its swatches', () => {
+  for (const x of TUBES) {
+    assert.ok(deltaE(lab({ [x.id]: 1 }), hexLab(x.mass)) < 1.5, `${x.name} straight: ${deltaE(lab({ [x.id]: 1 }), hexLab(x.mass)).toFixed(2)}`);
+    if (x.tint) assert.ok(deltaE(lab({ [x.id]: 1, white: 4 }), hexLab(x.tint)) < 2.5, `${x.name} tint: ${deltaE(lab({ [x.id]: 1, white: 4 }), hexLab(x.tint)).toFixed(2)}`);
+  }
+});
+test('mixes behave like paint, not light', () => {
+  const [, a1] = lab({ ultramarine: 1, lemon: 6 }); assert.ok(a1 < -5, `blue and yellow make green, a=${a1}`);
+  const [, a2, b2] = lab({ 'ivory-black': 1, 'cad-yellow': 6 }); assert.ok(a2 < 4 && b2 > 8, `black and yellow make olive ${a2} ${b2}`);
+  const [L3, a3, b3] = lab({ ultramarine: 1, 'burnt-sienna': 1 }); assert.ok(L3 < 35 && Math.hypot(a3, b3) < 18, `ultramarine and burnt sienna make a dark neutral ${L3} ${a3} ${b3}`);
+  let last = 0; for (const w of [0, 1, 4, 16, 64]) { const [L] = lab({ cobalt: 1, white: w }); assert.ok(L > last); last = L; }
 });
