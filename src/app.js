@@ -142,6 +142,12 @@ document.querySelectorAll('[data-example]').forEach((b) => { b.onclick = () => e
 $('count').oninput = () => { $('countOut').textContent = $('count').value; };
 $('count').onchange = () => { if (picture) { split(); draw(); remix(); } };
 $('file').onchange = (e) => { if (e.target.files[0]) open(e.target.files[0]); e.target.value = ''; };
+const drop = $('drop');
+addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
+addEventListener('dragleave', (e) => { if (!e.relatedTarget) drop.classList.remove('over'); });
+addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files[0]) open(e.dataTransfer.files[0]); });
+addEventListener('paste', (e) => { const f = [...(e.clipboardData?.files || [])][0]; if (f) open(f); });
+
 function renderTubes() {
   const families = [...new Set(TUBES.map((t) => t.family))];
   $('tubes').replaceChildren(...families.map((f) => {
