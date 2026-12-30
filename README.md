@@ -5,6 +5,7 @@ Give it a photo of a painting and the oil paints you own. It splits the painting
 - **Areas:** choose up to 18 piles. Each gets a number on the painting and a recipe such as `2 Yellow Ochre + 1 Ultramarine Blue`.
 - **Any spot:** click the painting to get a recipe for the color there.
 - **In your paints:** previews the painting using only the colors your tubes can make.
+- **Light and dark:** shows the painting in grays, for planning an underpainting.
 - **Next tube:** suggests a paint that would bring your piles closer.
 - **Your real paint:** replace a tube's color with your own swatches.
 

@@ -1,7 +1,8 @@
 import { TUBES, STARTER } from './tubes.js';
 import { findAreas } from './areas.js';
-import { linearToHex, toLinear } from './color.js';
+import { linearToHex, toLinear, toGamma } from './color.js';
 
+const LINEAR = Float64Array.from({ length: 256 }, (_, i) => toLinear(i / 255));
 const $ = (id) => document.getElementById(id);
 const store = {
   get(k, d) { try { return JSON.parse(localStorage.getItem('paint:' + k)) ?? d; } catch { return d; } },
@@ -30,6 +31,16 @@ function draw() {
   if (!picture) return;
   const { width: W, height: H } = canvas;
   if (view === 'photo' || !areas) ctx.drawImage(picture, 0, 0, W, H);
+  else if (view === 'values') {
+    // Grays with the same lightness as each color, for planning an underpainting.
+    ctx.drawImage(picture, 0, 0, W, H);
+    const px = ctx.getImageData(0, 0, W, H), d = px.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const y = 0.2126 * LINEAR[d[i]] + 0.7152 * LINEAR[d[i + 1]] + 0.0722 * LINEAR[d[i + 2]];
+      d[i] = d[i + 1] = d[i + 2] = Math.round(toGamma(y) * 255);
+    }
+    ctx.putImageData(px, 0, 0);
+  }
   else {
     const px = new ImageData(areas.w, areas.h);
     const colors = areas.areas.map((a, i) => (view === 'mixed' && results[i] ? results[i].color : a.color)).map((c) => {
