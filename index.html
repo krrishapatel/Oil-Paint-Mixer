@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Oil Paint Mixer</title>
+<meta name="description" content="Give it a painting and the tubes you own. It tells you what to mix for each area.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Oil Paint Mixer</h1>
+  <p>Give it a painting and the tubes you own. It tells you what to mix for each area.</p>
+</header>
+
+<main>
+  <div class="work">
+  <section class="easel" aria-label="Painting">
+    <div class="bar">
+      <div class="views" role="group" aria-label="View">
+        <button data-view="photo" aria-pressed="true">Photo</button>
+        <button data-view="areas" aria-pressed="false">Areas</button>
+        <button data-view="mixed" aria-pressed="false">In your paints</button>
+      </div>
+      <label class="count">Piles <input id="count" type="range" min="4" max="18" value="10"><output id="countOut">10</output></label>
+    </div>
+    <div class="canvas" id="drop">
+      <canvas id="view" aria-label="Your painting"></canvas>
+    </div>
+    <div class="under">
+      <label class="open">Open a photo<input id="file" type="file" accept="image/*"></label>
+      <button class="link" data-example="girl-with-a-pearl-earring">Girl with a Pearl Earring</button>
+      <button class="link" data-example="the-starry-night">The Starry Night</button>
+      <span class="hint">Your photo stays on this device.</span>
+    </div>
+  </section>
+
+  <section class="mixes" aria-label="What to mix">
+    <div class="head"><h2>Piles to mix</h2><span id="status" role="status"></span></div>
+    <ol id="piles"></ol>
+    <p class="note">Left half is the painting, right half is your mix. Colors are estimates, so mix a small pile and check it by eye. Add dark paint a little at a time.</p>
+  </section>
+
+  </div>
+
+  <section class="box" aria-label="Your tubes">
+    <div class="head"><h2>Your tubes</h2><span id="tubeCount"></span></div>
+    <div id="tubes"></div>
+  </section>
+</main>
+</body>
+</html>
